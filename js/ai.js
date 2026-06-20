@@ -19,10 +19,10 @@ window.SHASN = window.SHASN || {};
   /* Score every market bloc for this player: alignment minus cost. */
   function rankMarket(state, p) {
     return state.market.map(function (bloc) {
-      var cost = S.influenceCost(p, bloc);
+      var cost = S.influenceCost(p, bloc, state.swing);
       var afford = S.totalResources(p) >= cost;
       // Value a bloc by its votes, discounted by how expensive it is.
-      var value = bloc.votes * 6 - cost + S.alignment(p, bloc);
+      var value = bloc.votes * 6 - cost + S.alignment(p, bloc, state.swing);
       return { bloc: bloc, cost: cost, afford: afford, value: value };
     }).sort(function (a, b) { return b.value - a.value; });
   }
@@ -32,10 +32,10 @@ window.SHASN = window.SHASN || {};
     var best = null, bestGain = -Infinity;
     p.ideologyHand.forEach(function (card) {
       // Simulate alignment change.
-      var before = targetBloc ? S.alignment(p, targetBloc) : 0;
+      var before = targetBloc ? S.alignment(p, targetBloc, state.swing) : 0;
       var sim = { ideology: {} };
       S.AXES.forEach(function (ax) { sim.ideology[ax.key] = p.ideology[ax.key] + card.vec[ax.key]; });
-      var after = targetBloc ? S.alignment(sim, targetBloc) : 0;
+      var after = targetBloc ? S.alignment(sim, targetBloc, state.swing) : 0;
       var gain = (after - before) + 1; // +1 so resource reward alone is still slightly positive
       if (gain > bestGain) { bestGain = gain; best = card; }
     });

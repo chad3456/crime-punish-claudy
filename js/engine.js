@@ -111,6 +111,9 @@ window.SHASN = window.SHASN || {};
       // election bookkeeping
       election: null,
       winner: null,
+      // live "campaigns on real topics" and the resulting public-mood swing
+      campaigns: [],
+      swing: { eco: 0, soc: 0, gov: 0, nat: 0 },
       log: [],
     };
 
@@ -183,25 +186,78 @@ window.SHASN = window.SHASN || {};
     return order;
   }
 
-  /* Alignment between a player persona and a voter bloc (higher = closer). */
-  function alignment(p, bloc) {
+  /* Alignment between a player persona and a voter bloc (higher = closer).
+   * An optional `swing` vector (the live "public mood") nudges every bloc's
+   * effective leaning, so real-world consensus changes which blocs are in play. */
+  function alignment(p, bloc, swing) {
     var score = 0;
     S.AXES.forEach(function (ax) {
       var pv = Math.max(-CONFIG.axisClamp, Math.min(CONFIG.axisClamp, p.ideology[ax.key]));
-      score += pv * bloc.lean[ax.key];
+      var lean = bloc.lean[ax.key] + (swing ? (swing[ax.key] || 0) : 0);
+      lean = Math.max(-3, Math.min(3, lean));
+      score += pv * lean;
     });
-    return score; // roughly -24 .. 24
+    return score; // roughly -27 .. 27
   }
   S.alignment = alignment;
 
   /* Resource cost to win a voter bloc, after alignment discount. */
-  function influenceCost(p, bloc) {
-    var discount = Math.round(alignment(p, bloc) / 2);
+  function influenceCost(p, bloc, swing) {
+    var discount = Math.round(alignment(p, bloc, swing) / 2);
     var cost = bloc.baseCost - discount;
     if (p.discountNext) cost = Math.ceil(cost / 2);
     return Math.max(2, Math.min(bloc.baseCost + 6, cost));
   }
   S.influenceCost = influenceCost;
+
+  /* ====================================================================
+   * CAMPAIGNS — real-world topics that swing the electorate
+   * A campaign maps a topic to one political axis. Its live "consensus"
+   * (from Polymarket / Reddit, or a fallback model) pushes every voter
+   * bloc's effective leaning on that axis toward the public mood.
+   * ================================================================== */
+  S.SWING_MAX = 2.2; // max shift a unanimous, high-confidence consensus applies
+
+  function recomputeSwing(state) {
+    var sw = { eco: 0, soc: 0, gov: 0, nat: 0 };
+    state.campaigns.forEach(function (c) {
+      if (!c.consensus) return;
+      // axisSign: +1 if the "for" side is the positive/left pole of the axis.
+      var contrib = c.axisSign * c.consensus.value * c.consensus.confidence * S.SWING_MAX;
+      sw[c.axis] += contrib;
+    });
+    S.AXES.forEach(function (ax) { sw[ax.key] = Math.max(-3, Math.min(3, sw[ax.key])); });
+    state.swing = sw;
+    return sw;
+  }
+  S.recomputeSwing = recomputeSwing;
+
+  S.addCampaign = function (state, campaign) {
+    // campaign: { id, topic, axis, forLabel, againstLabel, axisSign, consensus? }
+    state.campaigns.push(campaign);
+    recomputeSwing(state);
+    log(state, '📣 New campaign launched: “' + campaign.topic + '” (' + axisName(campaign.axis) + ').');
+    return { ok: true };
+  };
+  S.removeCampaign = function (state, id) {
+    var i = state.campaigns.findIndex(function (c) { return c.id === id; });
+    if (i < 0) return { ok: false, error: 'Campaign not found.' };
+    var c = state.campaigns.splice(i, 1)[0];
+    recomputeSwing(state);
+    log(state, '🗑️ Campaign retired: “' + c.topic + '”.');
+    return { ok: true };
+  };
+  S.setCampaignConsensus = function (state, id, consensus) {
+    var c = state.campaigns.find(function (x) { return x.id === id; });
+    if (!c) return { ok: false, error: 'Campaign not found.' };
+    c.consensus = consensus;
+    recomputeSwing(state);
+    var dir = consensus.value >= 0 ? c.forLabel : c.againstLabel;
+    log(state, '📊 Consensus on “' + c.topic + '”: the public leans ' + dir +
+      ' (' + Math.round(Math.abs(consensus.value) * 100) + '% · ' +
+      Math.round(consensus.confidence * 100) + '% confidence).');
+    return { ok: true };
+  };
 
   /* ====================================================================
    * PHASE 1 — Elect the first player
@@ -414,7 +470,7 @@ window.SHASN = window.SHASN || {};
     var mi = state.market.findIndex(function (b) { return b.id === blocId; });
     if (mi < 0) return { ok: false, error: 'That bloc is not in the market.' };
     var bloc = state.market[mi];
-    var cost = influenceCost(p, bloc);
+    var cost = influenceCost(p, bloc, state.swing);
     if (totalResources(p) < cost) {
       return { ok: false, error: 'Need ' + cost + ' resources to win ' + bloc.name + ' (have ' + totalResources(p) + ').' };
     }

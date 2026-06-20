@@ -87,6 +87,32 @@ bloc is contested before then, the candidate with the **most votes** takes power
 
 ---
 
+## 🌐 Live Campaigns — real-world consensus swings the voters
+
+During a game you can **launch a campaign on any real topic** — type something like
+*"Equal Rights for all"*, *"Tax the billionaires"*, or *"Stronger borders"* (or tap a
+quick-chip). The app then:
+
+1. **Classifies** the topic onto one of the four political axes and decides which
+   side is the "for" side.
+2. **Best-effort fetches live consensus** from **Polymarket** (prediction-market
+   odds) and **Reddit** (top-post sentiment).
+3. **Falls back** to a deterministic opinion model when a source is blocked or
+   offline — so it always produces a reading. Each source is shown as a badge
+   (● live · ○ unavailable · ◆ model) with a link.
+
+The resulting consensus becomes a **public-mood swing**: it shifts every voter
+bloc's effective leaning on that axis. Candidates whose persona matches the public
+mood pay **less** to win blocs; those opposing it pay **more**. You'll see a
+`🌊` badge on each voter card showing the live cost change, plus an *Electorate
+mood* meter.
+
+> ⚠️ **Heads-up on live data:** a page served from `localhost` can usually reach
+> **Polymarket** directly, but **Reddit** blocks cross-origin browser requests
+> (CORS), so it often shows as *unavailable* and the model fills in. That's
+> expected and the game stays fully playable. To force real Reddit data you'd put
+> a small CORS proxy in front of it.
+
 ## 🤖 Simulator
 
 Open the **Simulator** (button on the setup screen) to:
@@ -105,7 +131,8 @@ Open the **Simulator** (button on the setup screen) to:
 index.html        Entry point — loads the scripts below
 css/styles.css    Styling / theme
 js/data.js        All game content (108 / 120 / 60 / 20) + axes & helpers
-js/engine.js      Pure game-state machine (rules, no DOM)
+js/engine.js      Pure game-state machine (rules, campaigns & public-mood swing)
+js/live.js        Real-world consensus: topic classifier + Polymarket/Reddit + fallback
 js/ai.js          Bot brain used by the simulator & live AI players
 js/ui.js          Rendering & interaction (vanilla DOM, event-delegated)
 ```

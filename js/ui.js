@@ -65,9 +65,13 @@ window.SHASN = window.SHASN || {};
 
     setHTML(
       '<div class="wrap grid" style="max-width:780px">' +
+      '<div class="hero"><h1>Build your <span class="accent-txt">persona</span>. Sway the <span class="accent-txt">masses</span>. Seize <span class="accent-txt">power</span>.</h1>' +
+      '<p>A digital take on <b>Shashn</b> — 2–5 politicians take a stand on real agendas, manage resources, ' +
+      'and influence voters whose mood now bends to <b>live real-world consensus</b>.</p></div>' +
       '<div class="card"><div class="hd">🏛️ New Election — Set Up Candidates</div><div class="bd col">' +
-        '<p class="muted small">2–5 politicians compete for a national election. Add candidates, pick colors, mark which are bots, then begin. ' +
-        'Bots can also play themselves — try the <b>Simulator</b> to watch a full match.</p>' +
+        '<p class="muted small">Add candidates, pick colors, mark which are bots, then begin. ' +
+        'During the game you can launch <b>Live Campaigns</b> on real topics (e.g. “Equal Rights for all”) that swing the voters. ' +
+        'Try the <b>Simulator</b> to watch a full bot match.</p>' +
         '<div class="col" id="players">' + rows + '</div>' +
         '<div class="row">' +
           '<button class="sm" data-act="add-player" ' + (s.players.length >= 5 ? 'disabled' : '') + '>+ Add candidate</button>' +
@@ -159,6 +163,7 @@ window.SHASN = window.SHASN || {};
         '<b>' + st.ap + '</b> action' + (st.ap === 1 ? '' : 's') + ' left. ' +
         '<span class="muted">Turn ' + st.turnNumber + ' · ' + st.winTarget + ' votes to win</span>' +
         (p.isAI ? ' <span class="pill">🤖 Bot</span>' : ''), 'turn') +
+      campaignsCard(st) +
       '<div class="board">' +
         '<div class="col">' +
           marketCard(st, p) +
@@ -176,20 +181,27 @@ window.SHASN = window.SHASN || {};
 
   function marketCard(st, p) {
     var cells = st.market.map(function (b) {
-      var cost = S.influenceCost(p, b);
+      var cost = S.influenceCost(p, b, st.swing);
+      var baseCost = S.influenceCost(p, b, null);
+      var moodDelta = cost - baseCost; // <0 cheaper thanks to public mood
       var afford = S.totalResources(p) >= cost && !p.isAI && st.ap > 0;
       var lean = S.AXES.map(function (ax) {
         var v = b.lean[ax.key]; if (!v) return '';
-        var side = v > 0 ? ax.right : ax.left;
-        return '<span class="lean-tag">' + side + ' ' + (v > 0 ? '+' : '') + v + '</span>';
+        // positive lean = the axis's LEFT pole (progressive/state/liberty/globalist)
+        var side = v > 0 ? ax.left : ax.right;
+        return '<span class="lean-tag">' + side + '</span>';
       }).join('');
-      var align = S.alignment(p, b);
+      var align = S.alignment(p, b, st.swing);
       var costCls = (S.totalResources(p) >= cost) ? 'ok' : 'no';
+      var moodTag = moodDelta !== 0
+        ? '<span class="mood-tag ' + (moodDelta < 0 ? 'down' : 'up') + '" title="public mood vs base cost">🌊 ' +
+            (moodDelta < 0 ? '' : '+') + moodDelta + '</span>'
+        : '';
       return '<div class="voter ' + (afford ? '' : 'cant') + '" ' + (afford ? 'data-act="influence" data-b="' + b.id + '"' : '') + '>' +
         '<span class="vvotes">' + b.votes + '⭐</span>' +
         '<div class="vname">' + esc(b.name) + '</div>' +
         '<div class="lean">' + (lean || '<span class="lean-tag">centrist</span>') + '</div>' +
-        '<div class="cost">Cost <b class="' + costCls + '">' + cost + '</b> ' +
+        '<div class="cost">Cost <b class="' + costCls + '">' + cost + '</b> ' + moodTag +
           '<span class="muted small">(align ' + (align >= 0 ? '+' : '') + align + ')</span></div>' +
         '</div>';
     }).join('') || '<p class="muted">The voter market is empty — the deck is exhausted.</p>';
@@ -226,6 +238,120 @@ window.SHASN = window.SHASN || {};
         '<button class="accent" data-act="end-turn">End turn ⏭</button>' +
       '</div>' +
       '</div></div>';
+  }
+
+  /* ====================== CAMPAIGNS (live consensus) ====================== */
+  var QUICK_TOPICS = ['Equal Rights for all', 'Tax the billionaires', 'Climate action now', 'Stronger borders', 'Free speech online'];
+
+  function campaignsCard(st) {
+    var chips = QUICK_TOPICS.map(function (t) {
+      return '<span class="quick-chip" data-act="quick-campaign" data-topic="' + esc(t) + '">＋ ' + esc(t) + '</span>';
+    }).join('');
+
+    var list = st.campaigns.length ? st.campaigns.map(campaignRow).join('') :
+      '<p class="muted small" style="margin:4px 0 0">No live campaigns yet. Launch one above — real-world consensus from Polymarket &amp; Reddit (with an offline fallback) will swing the voters.</p>';
+
+    return '<div class="card"><div class="hd">🌐 Live Campaigns <span class="muted small">— real-world topics swing the electorate</span></div><div class="bd col">' +
+      '<div class="row">' +
+        '<input id="campaign-topic" placeholder="e.g. Equal Rights for all" style="flex:1;min-width:200px" ' +
+          'onkeydown="if(event.key===\'Enter\'){event.preventDefault();SHASN._addCampaign();}">' +
+        '<button class="primary" data-act="add-campaign">Launch &amp; fetch consensus</button>' +
+      '</div>' +
+      '<div class="row">' + chips + '</div>' +
+      '<div class="col" style="gap:10px">' + list + '</div>' +
+      (st.campaigns.length ? moodPanel(st) : '') +
+    '</div></div>';
+  }
+
+  function campaignRow(c) {
+    var head = '<div class="row spread">' +
+      '<div><div class="ctitle">📣 ' + esc(c.topic) + '</div>' +
+        '<div class="caxis">' + S.axisName(c.axis) + ' · ' + esc(c.againstLabel) + ' ↔ ' + esc(c.forLabel) + '</div></div>' +
+      '<div class="row" style="gap:6px">' +
+        '<button class="sm ghost" data-act="refresh-campaign" data-cm="' + c.id + '" title="Re-fetch">⟳</button>' +
+        '<button class="sm danger" data-act="rm-campaign" data-cm="' + c.id + '">✕</button>' +
+      '</div></div>';
+
+    if (c.loading) {
+      return '<div class="campaign">' + head +
+        '<div class="row" style="margin-top:8px"><span class="spinner"></span> <span class="muted small">Gauging public consensus…</span></div></div>';
+    }
+    if (!c.consensus) return '<div class="campaign">' + head + '</div>';
+
+    var cn = c.consensus;
+    var needlePct = ((cn.value + 1) / 2) * 100;
+    var leansFor = cn.value >= 0;
+    var pctTxt = Math.round(Math.abs(cn.value) * 100);
+    var badges = cn.sources.map(function (s) {
+      var cls = s.simulated ? 'model' : (s.ok ? 'on' : 'off');
+      var dot = s.simulated ? '◆' : (s.ok ? '●' : '○');
+      var inner = dot + ' ' + esc(s.name) + (s.detail ? ' · ' + esc(s.detail) : '');
+      return s.url ? '<a class="srcbadge ' + cls + '" href="' + s.url + '" target="_blank" rel="noopener">' + inner + '</a>'
+                   : '<span class="srcbadge ' + cls + '">' + inner + '</span>';
+    }).join(' ');
+
+    return '<div class="campaign">' + head +
+      '<div class="meter"><div class="needle" style="left:' + needlePct + '%"></div></div>' +
+      '<div class="meter-labels"><span>◀ ' + esc(c.againstLabel) + '</span><span>' + esc(c.forLabel) + ' ▶</span></div>' +
+      '<div class="small" style="margin:6px 0 8px">Public leans <b style="color:' + (leansFor ? 'var(--blue)' : 'var(--bad)') + '">' +
+        esc(leansFor ? c.forLabel : c.againstLabel) + '</b> · ' + pctTxt + '% · ' +
+        '<span class="muted">confidence ' + Math.round(cn.confidence * 100) + '%' + (cn.simulated ? ' · modelled' : ' · live') + '</span></div>' +
+      '<div class="row" style="gap:6px">' + badges + '</div>' +
+    '</div>';
+  }
+
+  /* Electorate mood across the four axes (driven by active campaigns). */
+  function moodPanel(st) {
+    var bars = S.AXES.map(function (ax) {
+      var sw = st.swing[ax.key] || 0;
+      var pct = ((6 - sw * 2) / 12) * 100; // same scale feel as persona bars
+      pct = Math.max(3, Math.min(97, pct));
+      var marker = Math.abs(sw) > 0.05 ? '<div class="axis-swing" style="left:' + pct + '%"></div>' : '';
+      return '<div class="axis-bar"><span>' + ax.left + '</span>' +
+        '<div class="axis-track"><div class="axis-mid"></div>' + marker + '</div>' +
+        '<span style="text-align:right">' + ax.right + '</span></div>';
+    }).join('');
+    return '<div style="margin-top:6px"><div class="caxis" style="margin-bottom:6px">🌊 Electorate mood (blue = where the public is pulling)</div>' +
+      '<div class="col" style="gap:5px">' + bars + '</div></div>';
+  }
+
+  /* Async flow: classify the topic, add a loading campaign, fetch, then fill in. */
+  function addCampaignFlow(topic) {
+    var st = App.state;
+    if (!st || st.phase !== 'main') return;
+    topic = (topic || '').trim();
+    if (!topic) { toast('Type a campaign topic first.'); return; }
+    var cls = S.Live.classify(topic);
+    var id = 'CM' + Date.now();
+    S.addCampaign(st, { id: id, topic: topic, axis: cls.axis, forLabel: cls.forLabel,
+      againstLabel: cls.againstLabel, axisSign: cls.axisSign, consensus: null, loading: true });
+    render();
+    S.Live.fetchConsensus(topic, cls).then(function (consensus) {
+      var c = st.campaigns.find(function (x) { return x.id === id; });
+      if (!c) return; // removed meanwhile
+      c.loading = false;
+      S.setCampaignConsensus(st, id, consensus);
+      render();
+    }).catch(function () {
+      var c = st.campaigns.find(function (x) { return x.id === id; });
+      if (c) c.loading = false;
+      render();
+    });
+  }
+  // Exposed for the input's Enter-key handler.
+  S._addCampaign = function () {
+    var inp = document.getElementById('campaign-topic');
+    addCampaignFlow(inp ? inp.value : '');
+  };
+
+  function refreshCampaignFlow(id) {
+    var st = App.state;
+    var c = st.campaigns.find(function (x) { return x.id === id; });
+    if (!c) return;
+    c.loading = true; render();
+    S.Live.fetchConsensus(c.topic, { axis: c.axis, forLabel: c.forLabel, againstLabel: c.againstLabel, axisSign: c.axisSign })
+      .then(function (consensus) { c.loading = false; S.setCampaignConsensus(st, id, consensus); render(); })
+      .catch(function () { c.loading = false; render(); });
   }
 
   /* ============================ ENDED ============================ */
@@ -308,8 +434,10 @@ window.SHASN = window.SHASN || {};
         return '<span class="res-chip">' + r.icon + ' <b>' + p.resources[r.key] + '</b></span>';
       }).join('');
       var axes = S.AXES.map(function (ax) {
+        // Convention: positive ideology value = the LEFT pole, so the knob
+        // moves left as the value rises.
         var v = Math.max(-6, Math.min(6, p.ideology[ax.key]));
-        var pct = ((v + 6) / 12) * 100;
+        var pct = ((6 - v) / 12) * 100;
         return '<div class="axis-bar"><span>' + ax.left + '</span>' +
           '<div class="axis-track"><div class="axis-mid"></div><div class="axis-knob" style="left:' + pct + '%"></div></div>' +
           '<span style="text-align:right">' + ax.right + '</span></div>';
@@ -460,6 +588,12 @@ window.SHASN = window.SHASN || {};
       case 'end-turn': { var re = S.endTurn(st); if (!re.ok) toast(re.error); return render(); }
       case 'bot-step': S.AI.takeTurn(st); return render();
 
+      /* ---- campaigns (live consensus) ---- */
+      case 'add-campaign': { var inp = document.getElementById('campaign-topic'); addCampaignFlow(inp ? inp.value : ''); return; }
+      case 'quick-campaign': addCampaignFlow(ds.topic); return;
+      case 'refresh-campaign': refreshCampaignFlow(ds.cm); return;
+      case 'rm-campaign': S.removeCampaign(st, ds.cm); return render();
+
       /* ---- simulator ---- */
       case 'sim-watch': return simWatch();
       case 'sim-step': return simStep();
@@ -570,7 +704,7 @@ window.SHASN = window.SHASN || {};
   };
   function datasetOf(el) {
     var d = {};
-    ['i', 'c', 'r', 'b', 't', 'mb', 'n'].forEach(function (k) { if (el.hasAttribute('data-' + k)) d[k] = el.getAttribute('data-' + k); });
+    ['i', 'c', 'r', 'b', 't', 'mb', 'n', 'cm', 'topic'].forEach(function (k) { if (el.hasAttribute('data-' + k)) d[k] = el.getAttribute('data-' + k); });
     return d;
   }
 
