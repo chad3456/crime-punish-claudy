@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shashn — Digital Edition</title>
+  <meta name="description" content="A digital, playable adaptation of Shashn: 2–5 politicians compete in a national election. Build a persona, manage resources, influence voters, and play conspiracies.">
+  <link rel="stylesheet" href="css/styles.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏛️</text></svg>">
+</head>
+<body>
+  <header class="topbar">
+    <span class="logo">SH<b>∆</b>SHN <span class="tag">· Digital Edition</span></span>
+    <span class="spacer"></span>
+    <span class="counts">108 Ideology · 120 Resources · 60 Voters · 20 Conspiracy</span>
+  </header>
+
+  <main id="app"><!-- rendered by ui.js --></main>
+
+  <footer class="wrap small muted center" style="padding-bottom:40px">
+    A fan-made, open digital adaptation inspired by
+    <a href="https://www.shasnthegame.com/" target="_blank" rel="noopener">Shashn</a>.
+    Build your persona · influence the masses · seize power.
+  </footer>
+
+  <script src="js/data.js"></script>
+  <script src="js/engine.js"></script>
+  <script src="js/ai.js"></script>
+  <script src="js/ui.js"></script>
+  <script>SHASN.boot();</script>
+</body>
+</html>
