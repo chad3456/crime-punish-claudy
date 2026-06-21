@@ -5,23 +5,34 @@ the political strategy board game where **2–5 players become politicians compe
 in a national election**. Build a political persona, manage resources, influence
 voters, play conspiracies, and outmaneuver your rivals to seize power.
 
-It runs entirely in the browser — **no build step, no server, no dependencies**.
-Just open `index.html`.
+It runs entirely in the browser — **no build step, no dependencies**.
+The optional `node server.js` adds a tiny proxy so the **Live Campaigns**
+feature can read real Reddit/Polymarket data without CORS issues.
 
 ---
 
 ## ▶️ How to run
 
 ```bash
-# Option A — just open it
+# Recommended — serves the app AND proxies live data (Reddit/Polymarket)
+node server.js
+# then visit http://localhost:8000   (PORT=3000 node server.js to change port)
+
+# Minimal — static only (Live Campaigns falls back to the offline model
+# for Reddit, since the browser blocks it via CORS without the proxy)
+python3 -m http.server 8000
+
+# Or just open it (single-player works; live data uses the fallback model)
 open index.html            # macOS
 xdg-open index.html        # Linux
-# or double-click index.html
-
-# Option B — serve locally (recommended)
-python3 -m http.server 8000
-# then visit http://localhost:8000
 ```
+
+> **Live data + the proxy:** `server.js` exposes `/api/proxy?url=…`, locked to an
+> allowlist of hosts (Reddit, Polymarket), so it isn't an open proxy. Running via
+> `node server.js` lets the browser read **real Reddit** results same-origin.
+> Note that some hosted/sandbox environments block outbound traffic with their own
+> network egress policy — if you see `Host not in allowlist`, that's the
+> *environment*, not this app; the game still runs on the fallback model.
 
 ---
 
@@ -107,11 +118,12 @@ mood pay **less** to win blocs; those opposing it pay **more**. You'll see a
 `🌊` badge on each voter card showing the live cost change, plus an *Electorate
 mood* meter.
 
-> ⚠️ **Heads-up on live data:** a page served from `localhost` can usually reach
-> **Polymarket** directly, but **Reddit** blocks cross-origin browser requests
-> (CORS), so it often shows as *unavailable* and the model fills in. That's
-> expected and the game stays fully playable. To force real Reddit data you'd put
-> a small CORS proxy in front of it.
+> ⚠️ **Heads-up on live data:** **Polymarket** is usually reachable directly from
+> the browser, but **Reddit** blocks cross-origin requests (CORS). Running the app
+> via **`node server.js`** routes Reddit through the built-in `/api/proxy` so it
+> works same-origin. Without the proxy (e.g. `python3 -m http.server` or opening
+> the file), Reddit shows as *unavailable* and the offline model fills in — the
+> game stays fully playable either way.
 
 ## 🤖 Simulator
 
@@ -129,6 +141,7 @@ Open the **Simulator** (button on the setup screen) to:
 
 ```
 index.html        Entry point — loads the scripts below
+server.js         Optional Node server: serves the app + CORS proxy for live data
 css/styles.css    Styling / theme
 js/data.js        All game content (108 / 120 / 60 / 20) + axes & helpers
 js/engine.js      Pure game-state machine (rules, campaigns & public-mood swing)

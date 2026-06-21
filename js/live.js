@@ -76,6 +76,22 @@ window.SHASN = window.SHASN || {};
     });
   }
 
+  // Route a request through the local server's proxy (see server.js), which
+  // adds CORS headers so Reddit/Polymarket are readable from the browser.
+  function proxied(target) { return '/api/proxy?url=' + encodeURIComponent(target); }
+
+  // Try a list of URLs in order; resolve with the first that returns JSON.
+  function seqFetchJSON(urls, ms) {
+    var i = 0;
+    function attempt() {
+      if (i >= urls.length) return Promise.resolve(null);
+      var u = urls[i++];
+      return withTimeout(fetch(u).then(function (r) { return r.ok ? r.json() : null; }), ms)
+        .then(function (json) { return json != null ? json : attempt(); });
+    }
+    return attempt();
+  }
+
   // Tiny sentiment lexicon for headline polarity (toward the "for"/change side).
   var POS = ['support', 'win', 'right', 'progress', 'reform', 'protect', 'historic', 'legal', 'equal', 'approve', 'pass', 'victory', 'hope'];
   var NEG = ['ban', 'oppose', 'reject', 'against', 'crackdown', 'block', 'illegal', 'fail', 'threat', 'crisis', 'fraud', 'repeal'];
@@ -92,8 +108,9 @@ window.SHASN = window.SHASN || {};
    * probability as a proxy for the public's expected outcome.
    * ---------------------------------------------------------------- */
   function fetchPolymarket(topic) {
-    var url = 'https://gamma-api.polymarket.com/markets?closed=false&active=true&limit=80&order=volume&ascending=false';
-    return withTimeout(fetch(url).then(function (r) { return r.ok ? r.json() : null; }).then(function (data) {
+    var api = 'https://gamma-api.polymarket.com/markets?closed=false&active=true&limit=80&order=volume&ascending=false';
+    // Polymarket is usually CORS-open, so try it directly first, then the proxy.
+    return seqFetchJSON([api, proxied(api)], 6000).then(function (data) {
       if (!Array.isArray(data)) return null;
       var words = topic.toLowerCase().split(/\s+/).filter(function (w) { return w.length > 3; });
       var hits = data.filter(function (m) {
@@ -117,15 +134,16 @@ window.SHASN = window.SHASN || {};
         detail: hits.length + ' market(s), avg YES ' + Math.round(avg * 100) + '%',
         url: 'https://polymarket.com/markets?_q=' + encodeURIComponent(topic),
       };
-    }), 6000);
+    });
   }
 
   /* ---------------------------------------------------------------- *
-   * 2b. Reddit — often CORS-blocked from a browser; best-effort only.
+   * 2b. Reddit — blocked by CORS from a browser, so we go through the
+   * local proxy (server.js) first; direct is the fallback (works in Node).
    * ---------------------------------------------------------------- */
   function fetchReddit(topic) {
-    var url = 'https://www.reddit.com/search.json?q=' + encodeURIComponent(topic) + '&sort=top&t=year&limit=25';
-    return withTimeout(fetch(url).then(function (r) { return r.ok ? r.json() : null; }).then(function (data) {
+    var api = 'https://www.reddit.com/search.json?q=' + encodeURIComponent(topic) + '&sort=top&t=year&limit=25';
+    return seqFetchJSON([proxied(api), api], 6000).then(function (data) {
       var posts = data && data.data && data.data.children;
       if (!posts || !posts.length) return null;
       var polSum = 0, ratioSum = 0, n = 0;
@@ -144,7 +162,7 @@ window.SHASN = window.SHASN || {};
         detail: n + ' top posts · avg upvote ' + Math.round(ratio * 100) + '%',
         url: 'https://www.reddit.com/search/?q=' + encodeURIComponent(topic),
       };
-    }), 6000);
+    });
   }
 
   /* ---------------------------------------------------------------- *
@@ -193,7 +211,7 @@ window.SHASN = window.SHASN || {};
         if (!live.some(function (s) { return s.name === 'Polymarket'; }))
           sources.push({ name: 'Polymarket', ok: false, detail: 'no match / unreachable', url: 'https://polymarket.com' });
         if (!live.some(function (s) { return s.name === 'Reddit'; }))
-          sources.push({ name: 'Reddit', ok: false, detail: 'blocked (CORS) or no results', url: 'https://www.reddit.com/search/?q=' + encodeURIComponent(topic) });
+          sources.push({ name: 'Reddit', ok: false, detail: 'no results (run via node server.js for the proxy)', url: 'https://www.reddit.com/search/?q=' + encodeURIComponent(topic) });
       }
       sources.push(model);
 
