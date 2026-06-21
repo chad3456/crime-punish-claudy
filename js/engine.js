@@ -1,35 +1,33 @@
 /*
- * Shashn — Digital Edition
- * engine.js  ·  Pure game-state machine (no DOM)
+ * SHASN — Digital Edition
+ * engine.js · pure, deterministic game-state machine (no DOM)
  *
- * The same engine powers the human table-top UI and the AI simulator.
- * It exposes a small command API; every command returns {ok, error?} and
- * appends human-readable lines to state.log.
+ * Public API (window.SHASN):
+ *   createGame(opts)            → state
+ *   submitElection(state,votes) / autoElection(state)
+ *   startTurn(state) / endTurn(state)
+ *   answerIdeology(state, choice)        choice = 'a' | 'b'
+ *   buyVoter(state, marketIndex, zoneId)
+ *   gerrymander(state, fromZone, slotIdx, toZone)
+ *   tradeReserve(state, giveKey, getKey)
+ *   buyConspiracy(state, deckIdx) / playConspiracy(state, handIdx, args)
+ *   usePower(state, idgKey, level, args)
+ *   ...plus read helpers (zoneCounts, zoneLeader, etc.)
  */
-window.SHASN = window.SHASN || {};
-
 (function (S) {
   'use strict';
 
-  /* ---- Tunables ------------------------------------------------------- */
   var CONFIG = {
-    apPerTurn: 3,            // actions per turn
-    ideologyHandStart: 4,    // ideology cards dealt at game start
-    ideologyDrawPerTurn: 1,  // ideology cards drawn at start of each turn
-    ideologyHandMax: 6,
-    conspiracyHandStart: 1,
-    conspiracyHandMax: 3,
-    marketSize: 6,           // face-up voter blocs available to claim
-    baseIncome: 3,           // resource tokens granted each turn
-    incomePerVotes: 2,       // +1 income token per this many controlled votes
-    axisClamp: 3,            // player axis value clamped to this when scoring
-    maxTurns: 60,            // hard safety cap so a game always concludes
+    apPerTurn: 3,
+    startResources: 2,   // of each type, per player
+    marketSize: 3,
+    conspiracyHandMax: 4,
   };
   S.CONFIG = CONFIG;
 
-  /* ---- Seedable RNG (mulberry32) -------------------------------------- */
-  function makeRng(seed) {
-    var a = seed >>> 0;
+  /* ---- seeded RNG (mulberry32) --------------------------------------- */
+  function makeRNG(seed) {
+    var a = (seed >>> 0) || 1;
     return function () {
       a |= 0; a = (a + 0x6D2B79F5) | 0;
       var t = Math.imul(a ^ (a >>> 15), 1 | a);
@@ -45,678 +43,656 @@ window.SHASN = window.SHASN || {};
     return arr;
   }
 
-  /* ---- Construction --------------------------------------------------- */
-  /**
-   * createGame({ players:[{name,color,isAI}], voterCount, seed })
-   */
-  S.createGame = function (cfg) {
-    cfg = cfg || {};
-    var seed = (cfg.seed != null) ? cfg.seed : (Date.now() & 0x7fffffff);
-    var rng = makeRng(seed);
+  /* ---- resource helpers ---------------------------------------------- */
+  function emptyRes() { return { funds: 0, clout: 0, media: 0, trust: 0 }; }
+  function totalRes(p) { return p.resources.funds + p.resources.clout + p.resources.media + p.resources.trust; }
+  S.totalRes = totalRes;
 
-    var voterCount = Math.max(8, Math.min(60, cfg.voterCount || 24));
+  function canAfford(p, cost) {
+    // cost is a resource map; affordable if player has each type.
+    for (var k in cost) if ((p.resources[k] || 0) < cost[k]) return false;
+    return true;
+  }
+  function payToReserve(state, p, cost) {
+    for (var k in cost) { p.resources[k] -= cost[k]; state.reserve[k] += cost[k]; }
+  }
+  // Add resources from the reserve, honouring the 12 cap (auto-trim the most abundant).
+  function grantFromReserve(state, p, res) {
+    for (var k in res) {
+      var n = res[k];
+      var take = Math.min(n, state.reserve[k]);
+      p.resources[k] += take; state.reserve[k] -= take;
+    }
+    trimToCap(state, p);
+  }
+  function trimToCap(state, p) {
+    while (totalRes(p) > S.RES_CAP) {
+      // discard one of the most-abundant resource back to the reserve
+      var best = null;
+      S.RESOURCES.forEach(function (r) { if (!best || p.resources[r.key] > p.resources[best]) best = r.key; });
+      p.resources[best]--; state.reserve[best]++;
+    }
+  }
 
-    // Shared resource bank: 24 of each type.
-    var bank = {};
-    S.RESOURCES.forEach(function (r) { bank[r.key] = S.RESOURCE_TOTAL_EACH; });
+  /* ---- ideologue level / income -------------------------------------- */
+  function idgLevel(p, key) { return p.platform[key].length; }
+  S.idgLevel = idgLevel;
+  function hasPower(p, idgKey, level) { return idgLevel(p, idgKey) >= level; }
+  S.hasPower = hasPower;
 
-    // Decks
-    var ideologyDeck = shuffle(S.buildIdeologyDeck(), rng);
-    var voterDeck = shuffle(S.buildVoterDeck(), rng).slice(0, voterCount);
-    var conspiracyDeck = shuffle(S.buildConspiracyDeck(), rng);
+  function incomeFor(p) {
+    var inc = emptyRes();
+    S.IDEOLOGUES.forEach(function (idg) {
+      inc[idg.resource] += Math.floor(idgLevel(p, idg.key) / 2);
+    });
+    return inc;
+  }
+  S.incomeFor = incomeFor;
 
-    var totalVotes = voterDeck.reduce(function (s, b) { return s + b.votes; }, 0);
+  /* ---- zone helpers --------------------------------------------------- */
+  function zoneCounts(state, zoneId) {
+    var counts = {};
+    state.players.forEach(function (p) { counts[p.id] = 0; });
+    state.zones[zoneId].slots.forEach(function (s) { if (s.owner) counts[s.owner]++; });
+    return counts;
+  }
+  S.zoneCounts = zoneCounts;
 
-    var players = (cfg.players || []).map(function (p, i) {
-      var ide = { eco: 0, soc: 0, gov: 0, nat: 0 };
+  // Strict leader of a zone, or null on a tie/empty.
+  function zoneLeader(state, zoneId) {
+    var c = zoneCounts(state, zoneId), best = null, bestN = 0, tie = false;
+    for (var pid in c) {
+      if (c[pid] > bestN) { bestN = c[pid]; best = pid; tie = false; }
+      else if (c[pid] === bestN && bestN > 0) tie = true;
+    }
+    return (bestN === 0 || tie) ? null : best;
+  }
+  S.zoneLeader = zoneLeader;
+
+  function emptySlotIdxs(zone) {
+    var out = [];
+    zone.slots.forEach(function (s, i) { if (!s.owner) out.push(i); });
+    return out;
+  }
+
+  // Form a majority if a player has reached the threshold (locks & scores).
+  function evalZone(state, zoneId) {
+    var zm = S.zoneMeta(zoneId), zone = state.zones[zoneId];
+    if (zone.majorityBy) return;
+    var c = zoneCounts(state, zoneId);
+    for (var pid in c) {
+      if (c[pid] >= zm.majority) {
+        zone.majorityBy = pid;
+        // flip exactly `majority` of this player's voters to party side & lock them.
+        var flipped = 0;
+        zone.slots.forEach(function (s) {
+          if (s.owner === pid && flipped < zm.majority) { s.flipped = true; s.fixed = true; flipped++; }
+        });
+        var pl = playerById(state, pid);
+        pl.score += zm.majority;
+        markProgress(state);
+        log(state, '🏛️ ' + pl.name + ' seizes a majority in ' + zm.name + ' (+' + zm.majority + ' points).');
+        return;
+      }
+    }
+  }
+
+  function allZonesDecided(state) {
+    return S.ZONES.every(function (z) { return state.zones[z.id].majorityBy; });
+  }
+
+  // The election runs until voters run out, all zones decide, or play stalls.
+  function supplyExhausted(state) {
+    return state.voterDeck.length === 0 && state.voterMarket.length === 0;
+  }
+  function stalled(state) {
+    return (state.turnNumber - state.lastProgressTurn) > state.players.length * 3;
+  }
+  function shouldEnd(state) {
+    return allZonesDecided(state) || supplyExhausted(state) || stalled(state);
+  }
+  function markProgress(state) { state.lastProgressTurn = state.turnNumber; }
+
+  /* ---- misc ----------------------------------------------------------- */
+  function playerById(state, id) { return state.players.find(function (p) { return p.id === id; }); }
+  S.playerById = playerById;
+  function current(state) { return state.players[state.order[state.turnIndex]]; }
+  S.current = current;
+  function log(state, msg) { state.log.push({ t: state.turnNumber, msg: msg }); return msg; }
+  S.log = log;
+
+  /* ==================================================================== *
+   * CREATE GAME
+   * ==================================================================== */
+  S.createGame = function (opts) {
+    opts = opts || {};
+    var seed = opts.seed != null ? opts.seed : Math.floor(Math.random() * 1e9);
+    var rng = makeRNG(seed);
+
+    var players = (opts.players || []).map(function (cfg, i) {
+      var res = emptyRes();
+      S.RESOURCES.forEach(function (r) { res[r.key] = CONFIG.startResources; });
       return {
         id: 'P' + (i + 1),
-        name: p.name || ('Player ' + (i + 1)),
-        color: p.color,
-        isAI: !!p.isAI,
-        resources: { funds: 0, media: 0, cadre: 0, intel: 0, charisma: 0 },
-        ideology: ide,
-        ideologyHand: [],
-        ideologyPlayed: [],
-        conspiracyHand: [],
-        voters: [],          // captured voter blocs
-        votes: 0,            // pegs controlled
-        // status effects applied by conspiracies
-        skipIncome: false,
-        lockedActions: 0,
-        discountNext: false,
+        name: cfg.name || ('Player ' + (i + 1)),
+        color: cfg.color || S.PLAYER_COLORS[i % S.PLAYER_COLORS.length].hex,
+        isAI: !!cfg.isAI,
+        resources: res,
+        platform: { capitalist: [], supremo: [], showstopper: [], idealist: [] },
+        conspiracies: [],
+        score: 0,            // total majority points won
+        gerryUsed: 0,
+        blockGerry: false,   // set by Red Tape
+        powersUsed: {},      // per-turn active-power lock
       };
     });
 
+    // Build zones with slot arrays + volatile markers.
+    var zones = {};
+    S.ZONES.forEach(function (z) {
+      var slots = [];
+      for (var i = 0; i < z.total; i++) {
+        slots.push({ owner: null, volatile: z.volatile.indexOf(i) >= 0, fixed: false, flipped: false });
+      }
+      zones[z.id] = { id: z.id, slots: slots, majorityBy: null };
+    });
+
+    // Decks.
+    var voterDeck = shuffle(S.buildVoterDeck(), rng);
+    var ideologyDeck = shuffle(S.IDEOLOGY_CARDS.map(function (c) { return c; }), rng);
+    var conspiracyDeck = shuffle(S.CONSPIRACY_CARDS.map(function (c) { return c; }), rng);
+    var headlineDeck = shuffle(S.HEADLINES.map(function (h) { return h; }), rng);
+
+    var market = [];
+    for (var m = 0; m < CONFIG.marketSize && voterDeck.length; m++) market.push(voterDeck.pop());
+
     var state = {
-      seed: seed,
-      rng: rng,
-      phase: 'elect-first',     // elect-first -> draft -> main -> ended
-      bank: bank,
-      ideologyDeck: ideologyDeck,
-      voterDeck: voterDeck,
-      conspiracyDeck: conspiracyDeck,
-      conspiracyDiscard: [],
-      ideologyDiscard: [],
-      market: [],
+      seed: seed, rng: rng,
+      phase: 'election',
       players: players,
-      order: players.map(function (p) { return p.id; }), // turn order (set after election)
-      turnIndex: 0,            // index into order for whose turn
-      turnNumber: 0,
-      ap: 0,                   // action points left for current player this turn
-      totalVotes: totalVotes,
-      winTarget: Math.floor(totalVotes / 2) + 1,
-      // draft bookkeeping
-      draftQueue: [],          // [{playerId, picks}]
-      // election bookkeeping
-      election: null,
+      reserve: { funds: 200, clout: 200, media: 200, trust: 200 },
+      zones: zones,
+      voterDeck: voterDeck,
+      voterMarket: market,
+      ideologyDeck: ideologyDeck, ideologyDiscard: [],
+      conspiracyDeck: conspiracyDeck,
+      headlineDeck: headlineDeck, headlineLog: [],
+      order: players.map(function (_, i) { return i; }),
+      turnIndex: 0, turnNumber: 0, round: 0,
+      lastProgressTurn: 0,
+      ap: 0,
+      pendingIdeology: null,   // {card} drawn for the current player to answer
+      pendingHeadlines: [],    // [{playerId, zoneId}]
+      election: { votes: {}, done: false },
       winner: null,
-      // live "campaigns on real topics" and the resulting public-mood swing
-      campaigns: [],
-      swing: { eco: 0, soc: 0, gov: 0, nat: 0 },
       log: [],
     };
 
-    // Deal opening ideology hands.
-    players.forEach(function (p) {
-      for (var k = 0; k < CONFIG.ideologyHandStart; k++) {
-        if (ideologyDeck.length) p.ideologyHand.push(ideologyDeck.pop());
-      }
-      for (var c = 0; c < CONFIG.conspiracyHandStart; c++) {
-        if (conspiracyDeck.length) p.conspiracyHand.push(conspiracyDeck.pop());
-      }
-    });
-
-    // Fill the voter market.
-    fillMarket(state);
-
-    log(state, '🏛️ A national election begins — ' + players.length + ' candidates, ' +
-      voterCount + ' voter blocs (' + totalVotes + ' votes, ' + state.winTarget + ' to win).');
-    log(state, '🗳️ Phase: vote for who goes first (you cannot vote for yourself).');
-
+    log(state, '🗳️ A national election begins — ' + players.length + ' candidates across 9 zones.');
+    log(state, 'First, vote for who goes first (you cannot vote for yourself).');
     return state;
   };
 
-  /* ---- Logging -------------------------------------------------------- */
-  function log(state, msg) {
-    state.log.push({ t: state.turnNumber, msg: msg });
-    return msg;
-  }
-  S.log = log;
-
-  /* ---- Helpers -------------------------------------------------------- */
-  function fillMarket(state) {
-    while (state.market.length < CONFIG.marketSize && state.voterDeck.length) {
-      state.market.push(state.voterDeck.pop());
-    }
-  }
-  function playerById(state, id) {
-    return state.players.find(function (p) { return p.id === id; });
-  }
-  function currentPlayer(state) {
-    return playerById(state, state.order[state.turnIndex]);
-  }
-  S.currentPlayer = currentPlayer;
-
-  function totalResources(p) {
-    return S.RESOURCES.reduce(function (s, r) { return s + p.resources[r.key]; }, 0);
-  }
-  S.totalResources = totalResources;
-
-  /* Grant `n` resource tokens of a type from the bank to a player. */
-  function grant(state, p, key, n) {
-    var got = 0;
-    for (var i = 0; i < n && state.bank[key] > 0; i++) { state.bank[key]--; p.resources[key]++; got++; }
-    return got;
-  }
-  /* Return n tokens of a type from a player back to the bank. */
-  function refund(state, p, key, n) {
-    var back = 0;
-    for (var i = 0; i < n && p.resources[key] > 0; i++) { p.resources[key]--; state.bank[key]++; back++; }
-    return back;
-  }
-
-  /* Resource type a persona favours, based on its strongest leanings. */
-  function favouredResources(p) {
-    // Tally resource rewards from the ideology cards actually played.
-    var tally = { funds: 0, media: 0, cadre: 0, intel: 0, charisma: 0 };
-    p.ideologyPlayed.forEach(function (c) { tally[c.res] += 1; });
-    var order = S.RESOURCES.map(function (r) { return r.key; })
-      .sort(function (a, b) { return tally[b] - tally[a]; });
-    return order;
-  }
-
-  /* Alignment between a player persona and a voter bloc (higher = closer).
-   * An optional `swing` vector (the live "public mood") nudges every bloc's
-   * effective leaning, so real-world consensus changes which blocs are in play. */
-  function alignment(p, bloc, swing) {
-    var score = 0;
-    S.AXES.forEach(function (ax) {
-      var pv = Math.max(-CONFIG.axisClamp, Math.min(CONFIG.axisClamp, p.ideology[ax.key]));
-      var lean = bloc.lean[ax.key] + (swing ? (swing[ax.key] || 0) : 0);
-      lean = Math.max(-3, Math.min(3, lean));
-      score += pv * lean;
-    });
-    return score; // roughly -27 .. 27
-  }
-  S.alignment = alignment;
-
-  /* Resource cost to win a voter bloc, after alignment discount. */
-  function influenceCost(p, bloc, swing) {
-    var discount = Math.round(alignment(p, bloc, swing) / 2);
-    var cost = bloc.baseCost - discount;
-    if (p.discountNext) cost = Math.ceil(cost / 2);
-    return Math.max(2, Math.min(bloc.baseCost + 6, cost));
-  }
-  S.influenceCost = influenceCost;
-
-  /* ====================================================================
-   * CAMPAIGNS — real-world topics that swing the electorate
-   * A campaign maps a topic to one political axis. Its live "consensus"
-   * (from Polymarket / Reddit, or a fallback model) pushes every voter
-   * bloc's effective leaning on that axis toward the public mood.
-   * ================================================================== */
-  S.SWING_MAX = 2.2; // max shift a unanimous, high-confidence consensus applies
-
-  function recomputeSwing(state) {
-    var sw = { eco: 0, soc: 0, gov: 0, nat: 0 };
-    state.campaigns.forEach(function (c) {
-      if (!c.consensus) return;
-      // axisSign: +1 if the "for" side is the positive/left pole of the axis.
-      var contrib = c.axisSign * c.consensus.value * c.consensus.confidence * S.SWING_MAX;
-      sw[c.axis] += contrib;
-    });
-    S.AXES.forEach(function (ax) { sw[ax.key] = Math.max(-3, Math.min(3, sw[ax.key])); });
-    state.swing = sw;
-    return sw;
-  }
-  S.recomputeSwing = recomputeSwing;
-
-  S.addCampaign = function (state, campaign) {
-    // campaign: { id, topic, axis, forLabel, againstLabel, axisSign, consensus? }
-    state.campaigns.push(campaign);
-    recomputeSwing(state);
-    log(state, '📣 New campaign launched: “' + campaign.topic + '” (' + axisName(campaign.axis) + ').');
-    return { ok: true };
-  };
-  S.removeCampaign = function (state, id) {
-    var i = state.campaigns.findIndex(function (c) { return c.id === id; });
-    if (i < 0) return { ok: false, error: 'Campaign not found.' };
-    var c = state.campaigns.splice(i, 1)[0];
-    recomputeSwing(state);
-    log(state, '🗑️ Campaign retired: “' + c.topic + '”.');
-    return { ok: true };
-  };
-  S.setCampaignConsensus = function (state, id, consensus) {
-    var c = state.campaigns.find(function (x) { return x.id === id; });
-    if (!c) return { ok: false, error: 'Campaign not found.' };
-    c.consensus = consensus;
-    recomputeSwing(state);
-    var dir = consensus.value >= 0 ? c.forLabel : c.againstLabel;
-    log(state, '📊 Consensus on “' + c.topic + '”: the public leans ' + dir +
-      ' (' + Math.round(Math.abs(consensus.value) * 100) + '% · ' +
-      Math.round(consensus.confidence * 100) + '% confidence).');
-    return { ok: true };
-  };
-
-  /* ====================================================================
-   * PHASE 1 — Elect the first player
-   * Votes is a map { voterPlayerId: targetPlayerId }. No self-votes.
-   * ================================================================== */
-  S.submitElection = function (state, votes) {
-    if (state.phase !== 'elect-first') return { ok: false, error: 'Not in election phase.' };
+  /* ==================================================================== *
+   * ELECTION (first player)
+   * ==================================================================== */
+  function tallyElection(votes) {
     var tally = {};
-    state.players.forEach(function (p) { tally[p.id] = 0; });
-    var bad = null;
-    Object.keys(votes).forEach(function (voter) {
-      var target = votes[voter];
-      if (voter === target) bad = 'A player cannot vote for themselves.';
-      if (tally[target] == null) bad = 'Invalid vote target.';
-      else tally[target]++;
-    });
-    if (bad) return { ok: false, error: bad };
-
-    var max = -1, leaders = [];
-    Object.keys(tally).forEach(function (id) {
-      if (tally[id] > max) { max = tally[id]; leaders = [id]; }
-      else if (tally[id] === max) leaders.push(id);
-    });
-
-    state.election = { tally: tally };
-    var summary = state.players.map(function (p) { return p.name + ': ' + tally[p.id]; }).join(', ');
-    log(state, '🗳️ Votes — ' + summary + '.');
-
-    if (leaders.length > 1) {
-      log(state, '⚖️ Tie between ' + leaders.map(function (id) { return playerById(state, id).name; }).join(' & ') + ' — vote again.');
-      return { ok: true, tie: true, leaders: leaders };
+    for (var voter in votes) { var t = votes[voter]; tally[t] = (tally[t] || 0) + 1; }
+    var best = null, bestN = -1, tie = false;
+    for (var pid in tally) {
+      if (tally[pid] > bestN) { bestN = tally[pid]; best = pid; tie = false; }
+      else if (tally[pid] === bestN) tie = true;
     }
+    return { winner: best, tie: tie, tally: tally };
+  }
 
-    var firstId = leaders[0];
-    // Re-order so the elected player goes first; keep clockwise order otherwise.
-    var startIdx = state.order.indexOf(firstId);
-    state.order = state.order.slice(startIdx).concat(state.order.slice(0, startIdx));
-    log(state, '👑 ' + playerById(state, firstId).name + ' is elected to go first.');
-    beginDraft(state);
-    return { ok: true, tie: false, first: firstId };
+  S.submitElection = function (state, votes) {
+    if (state.phase !== 'election') return { ok: false, error: 'Not in election.' };
+    state.election.votes = votes;
+    var r = tallyElection(votes);
+    if (r.tie || !r.winner) {
+      log(state, '🤝 The vote is tied — a re-vote is needed.');
+      return { ok: false, tie: true, error: 'Tied vote — vote again.' };
+    }
+    beginMain(state, r.winner);
+    return { ok: true, firstPlayer: r.winner };
   };
 
-  /* Auto-resolve the election (used by the simulator / quick start). */
+  // Convenience for all-AI / quick start: everyone votes for a random rival.
   S.autoElection = function (state) {
-    var attempts = 0, last = null;
-    while (state.phase === 'elect-first' && attempts < 6) {
-      attempts++;
-      var votes = {};
-      state.players.forEach(function (p) {
-        // Vote for a random other player.
-        var others = state.players.filter(function (o) { return o.id !== p.id; });
-        votes[p.id] = others[Math.floor(state.rng() * others.length)].id;
-      });
-      last = S.submitElection(state, votes);
-      if (!last.tie) break;
-    }
-    // Persistent tie (common with 2 players, who always vote for each other):
-    // settle it with a coin toss, as a real table would.
-    if (state.phase === 'elect-first' && last && last.tie) {
-      var winnerId = last.leaders[Math.floor(state.rng() * last.leaders.length)];
-      log(state, '🪙 Deadlock — a coin toss settles it.');
-      forceFirst(state, winnerId);
-    }
-    return state;
-  };
-
-  /* Skip deliberation and just start with a chosen first player. */
-  S.forceFirst = function (state, firstId) {
-    if (state.phase !== 'elect-first') return { ok: false, error: 'Election already settled.' };
-    forceFirst(state, firstId);
-    return { ok: true };
-  };
-  function forceFirst(state, firstId) {
-    var startIdx = state.order.indexOf(firstId);
-    state.order = state.order.slice(startIdx).concat(state.order.slice(0, startIdx));
-    log(state, '👑 ' + playerById(state, firstId).name + ' goes first.');
-    beginDraft(state);
-  }
-
-  /* ====================================================================
-   * PHASE 2 — Opening resource draft
-   * Player 1 takes 1 resource, player 2 takes 2, ... player N takes N.
-   * ================================================================== */
-  function beginDraft(state) {
-    state.phase = 'draft';
-    state.draftQueue = state.order.map(function (id, i) {
-      return { playerId: id, picks: i + 1 };
+    var votes = {};
+    state.players.forEach(function (p) {
+      var others = state.players.filter(function (o) { return o.id !== p.id; });
+      votes[p.id] = others[Math.floor(state.rng() * others.length)].id;
     });
-    log(state, '📦 Opening draft — each candidate stocks their war chest by seat order.');
-    advanceDraft(state);
-  }
-  function advanceDraft(state) {
-    // Drop finished drafters.
-    while (state.draftQueue.length && state.draftQueue[0].picks <= 0) {
-      state.draftQueue.shift();
-    }
-    if (!state.draftQueue.length) {
-      beginMain(state);
-    }
-  }
-  S.draftCurrent = function (state) {
-    return state.draftQueue.length ? state.draftQueue[0] : null;
-  };
-  S.draftTake = function (state, resourceKey) {
-    if (state.phase !== 'draft') return { ok: false, error: 'Not in draft phase.' };
-    var cur = state.draftQueue[0];
-    if (!cur) return { ok: false, error: 'Draft is over.' };
-    if (state.bank[resourceKey] <= 0) return { ok: false, error: 'No ' + resourceKey + ' left in the bank.' };
-    var p = playerById(state, cur.playerId);
-    grant(state, p, resourceKey, 1);
-    cur.picks--;
-    log(state, '📦 ' + p.name + ' takes 1 ' + resName(resourceKey) + '.');
-    advanceDraft(state);
-    return { ok: true };
+    var r = tallyElection(votes);
+    var winner = r.winner;
+    if (r.tie || !winner) winner = state.players[Math.floor(state.rng() * state.players.length)].id;
+    state.election.votes = votes;
+    beginMain(state, winner);
+    return winner;
   };
 
-  /* ====================================================================
-   * PHASE 3 — Main game (turns)
-   * ================================================================== */
-  function beginMain(state) {
+  function beginMain(state, firstPlayerId) {
+    var startIdx = state.players.findIndex(function (p) { return p.id === firstPlayerId; });
+    // turn order starts from the elected first player.
+    state.order = [];
+    for (var i = 0; i < state.players.length; i++) state.order.push((startIdx + i) % state.players.length);
+    state.turnIndex = 0;
     state.phase = 'main';
-    state.turnNumber = 0;
-    state.turnIndex = -1; // startTurn will advance to 0
-    log(state, '🚩 The campaign begins!');
+    state.election.done = true;
+    log(state, '🎖️ ' + state.players[startIdx].name + ' is elected to move first.');
     startTurn(state);
   }
 
+  /* ==================================================================== *
+   * TURN LIFECYCLE
+   * ==================================================================== */
   function startTurn(state) {
-    state.turnIndex = (state.turnIndex + 1) % state.order.length;
-    if (state.turnIndex === 0) state.turnNumber++;
-    var p = currentPlayer(state);
+    var p = current(state);
+    state.turnNumber++;
+    if (state.turnIndex === 0) state.round++;
+    state.ap = CONFIG.apPerTurn;
+    p.gerryUsed = 0;
+    p.powersUsed = {};
 
-    // Draw an ideology card.
-    if (state.ideologyDeck.length && p.ideologyHand.length < CONFIG.ideologyHandMax) {
-      p.ideologyHand.push(state.ideologyDeck.pop());
-    }
+    // 1) Income from the platform (every 2 cards of an ideologue → 1 resource).
+    var inc = incomeFor(p);
+    var got = [];
+    S.RESOURCES.forEach(function (r) { if (inc[r.key]) got.push(inc[r.key] + ' ' + r.icon); });
+    if (got.length) { grantFromReserve(state, p, inc); }
 
-    // Income.
-    if (p.skipIncome) {
-      p.skipIncome = false;
-      log(state, '💸 ' + p.name + ' collects NO income (sabotaged).');
-    } else {
-      var income = CONFIG.baseIncome + Math.floor(p.votes / CONFIG.incomePerVotes);
-      var fav = favouredResources(p);
-      var granted = [];
-      for (var i = 0; i < income; i++) {
-        // Spread across favoured types, cycling, skipping empty bank slots.
-        var placed = false;
-        for (var k = 0; k < fav.length && !placed; k++) {
-          var key = fav[(i + k) % fav.length];
-          if (state.bank[key] > 0) { grant(state, p, key, 1); granted.push(key); placed = true; }
-        }
-      }
-      log(state, '💵 ' + p.name + ' collects income: ' + summariseGrant(granted) + '.');
-    }
+    // 2) Draw an ideology question for this player to answer.
+    if (!state.ideologyDeck.length) { state.ideologyDeck = shuffle(state.ideologyDiscard, state.rng); state.ideologyDiscard = []; }
+    state.pendingIdeology = state.ideologyDeck.length ? { card: state.ideologyDeck.pop() } : null;
 
-    // Action points (minus any locked actions from conspiracies).
-    state.ap = Math.max(0, CONFIG.apPerTurn - (p.lockedActions || 0));
-    if (p.lockedActions) {
-      log(state, '⛔ ' + p.name + ' has ' + p.lockedActions + ' action(s) locked this turn.');
-      p.lockedActions = 0;
-    }
-    log(state, '▶️ ' + p.name + '\'s turn (' + state.ap + ' actions).');
+    log(state, '▶️ ' + p.name + "'s turn (round " + state.round + ')' + (got.length ? ' — income ' + got.join(' ') : '') + '.');
   }
+  S.startTurn = startTurn;
 
   S.endTurn = function (state) {
-    if (state.phase !== 'main') return { ok: false, error: 'Game is not in play.' };
-    var p = currentPlayer(state);
-    log(state, '⏹️ ' + p.name + ' ends their turn.');
-    if (isExhausted(state)) { return endGame(state, 'No voter blocs remain to contest.'); }
-    // Safety net: if a campaign drags on far past any reasonable length
-    // (e.g. only hostile blocs remain), call the election on current votes.
-    if (state.turnNumber >= CONFIG.maxTurns) {
-      return endGame(state, 'The campaign reaches its statutory end.');
-    }
+    if (state.phase !== 'main') return { ok: false, error: 'Game not running.' };
+    var p = current(state);
+
+    // Resolve headlines for any volatile voters this player triggered.
+    resolveHeadlines(state, p);
+
+    // Unanswered ideology card is discarded.
+    if (state.pendingIdeology) { state.ideologyDiscard.push(state.pendingIdeology.card); state.pendingIdeology = null; }
+
+    // Clear one-shot block flags belonging to the next player as their turn starts.
+    if (shouldEnd(state)) return finishGame(state);
+
+    state.turnIndex = (state.turnIndex + 1) % state.order.length;
+    var next = current(state);
+    if (next.blockGerry) { /* consumed at start of their turn below */ }
     startTurn(state);
+    // The just-started player's gerry block is cleared after this turn begins.
+    if (next.blockGerry) { next.blockGerry = false; log(state, '⛓️ ' + next.name + ' is tangled in red tape — no gerrymander this turn.'); next._gerryBlocked = true; }
+    else next._gerryBlocked = false;
     return { ok: true };
   };
 
-  function spendAp(state, n) { state.ap -= n; }
+  function resolveHeadlines(state, p) {
+    if (!state.pendingHeadlines.length) return;
+    state.pendingHeadlines.forEach(function (ph) {
+      if (ph.playerId !== p.id) return;
+      if (!state.headlineDeck.length) state.headlineDeck = shuffle(S.HEADLINES.map(function (h) { return h; }), state.rng);
+      var h = state.headlineDeck.pop();
+      applyHeadline(state, p, h);
+      state.headlineLog.push({ player: p.id, headline: h });
+      log(state, '📰 HEADLINE for ' + p.name + ': ' + h.text);
+    });
+    state.pendingHeadlines = state.pendingHeadlines.filter(function (ph) { return ph.playerId !== p.id; });
+  }
 
-  /* ---- Action: Take a Stand (play an ideology card) ------------------- */
-  S.actionTakeStand = function (state, cardId) {
-    if (state.phase !== 'main') return { ok: false, error: 'Game is not in play.' };
-    if (state.ap <= 0) return { ok: false, error: 'No actions left this turn.' };
-    var p = currentPlayer(state);
-    var idx = p.ideologyHand.findIndex(function (c) { return c.id === cardId; });
-    if (idx < 0) return { ok: false, error: 'That ideology card is not in hand.' };
-    var card = p.ideologyHand.splice(idx, 1)[0];
-    // Shift persona.
-    S.AXES.forEach(function (ax) { p.ideology[ax.key] += card.vec[ax.key]; });
-    p.ideologyPlayed.push(card);
-    // Reward resources for taking the stand.
-    var got = grant(state, p, card.res, card.reward);
-    spendAp(state, 1);
-    log(state, '🧭 ' + p.name + ' takes a stand: “' + card.label + '” (' + axisName(card.axis) +
-      ') — gains ' + got + ' ' + resName(card.res) + '.');
+  function applyHeadline(state, p, h) {
+    switch (h.effect) {
+      case 'gain2': grantFromReserve(state, p, bestNeed(p, 2)); break;
+      case 'media2': grantFromReserve(state, p, { media: 2 }); break;
+      case 'lose3': loseResources(state, p, 3); break;
+      case 'lose2rand': loseRandom(state, p, 2); break;
+      case 'taxidg': loseTop(state, p, 1); break;
+    }
+  }
+
+  /* ==================================================================== *
+   * ACTION — answer ideology card
+   * ==================================================================== */
+  S.answerIdeology = function (state, choice) {
+    if (state.phase !== 'main') return { ok: false, error: 'Game not running.' };
+    if (!state.pendingIdeology) return { ok: false, error: 'No question to answer.' };
+    if (state.ap < 1) return { ok: false, error: 'No actions left.' };
+    var p = current(state);
+    var card = state.pendingIdeology.card;
+    var side = choice === 'b' ? card.b : card.a;
+
+    p.platform[side.idg].push(card);
+    grantFromReserve(state, p, side.res);
+    state.ap--;
+    state.pendingIdeology = null;
+
+    var idg = S.idgMeta(side.idg);
+    var lvl = idgLevel(p, side.idg);
+    var msg = '🧠 ' + p.name + ' answers “' + card.q + '” → ' + idg.name + ' (now level ' + lvl + ')';
+    var unlocked = idg.powers[lvl];
+    if (unlocked) msg += ' — unlocks ' + unlocked.name + '!';
+    log(state, msg);
+    return { ok: true, side: side, level: lvl, unlocked: unlocked || null };
+  };
+
+  /* ==================================================================== *
+   * ACTION — buy & place a voter card
+   * ==================================================================== */
+  S.voterCost = function (state, p, card) {
+    var cost = Object.assign({}, card.cost);
+    if (hasPower(p, 'idealist', 3)) { // Helping Hands: -2 total
+      var reduce = 2;
+      S.RESOURCES.forEach(function (r) {
+        while (reduce > 0 && cost[r.key]) { cost[r.key]--; reduce--; }
+      });
+      Object.keys(cost).forEach(function (k) { if (!cost[k]) delete cost[k]; });
+    }
+    return cost;
+  };
+  S.voterSize = function (p, card) {
+    return card.size + (hasPower(p, 'showstopper', 3) ? 1 : 0); // Going Viral: +1 voter
+  };
+
+  S.buyVoter = function (state, marketIndex, zoneId) {
+    if (state.phase !== 'main') return { ok: false, error: 'Game not running.' };
+    if (state.ap < 1) return { ok: false, error: 'No actions left.' };
+    var card = state.voterMarket[marketIndex];
+    if (!card) return { ok: false, error: 'No such voter card.' };
+    var zone = state.zones[zoneId];
+    if (!zone) return { ok: false, error: 'No such zone.' };
+    if (zone.majorityBy) return { ok: false, error: 'That zone is already decided.' };
+
+    var p = current(state);
+    var cost = S.voterCost(state, p, card);
+    if (!canAfford(p, cost)) return { ok: false, error: 'You cannot afford that voter card.' };
+    var size = S.voterSize(p, card);
+    var empties = emptySlotIdxs(zone);
+    if (empties.length < size) return { ok: false, error: 'Not enough room in ' + S.zoneMeta(zoneId).name + ' for all ' + size + ' voters.' };
+
+    payToReserve(state, p, cost);
+    var placedVolatile = false;
+    for (var i = 0; i < size; i++) {
+      var idx = empties[i], slot = zone.slots[idx];
+      slot.owner = p.id; slot.flipped = false;
+      if (slot.volatile) { slot.fixed = true; placedVolatile = true; }
+    }
+    if (placedVolatile) state.pendingHeadlines.push({ playerId: p.id, zoneId: zoneId });
+
+    // replace market card
+    state.voterMarket.splice(marketIndex, 1);
+    if (state.voterDeck.length) state.voterMarket.push(state.voterDeck.pop());
+
+    markProgress(state);
+    evalZone(state, zoneId);
+    state.ap--;
+    log(state, '🪧 ' + p.name + ' wins ' + size + ' voter' + (size > 1 ? 's' : '') + ' in ' + S.zoneMeta(zoneId).name +
+      (placedVolatile ? ' — and steps into a VOLATILE area! 😬' : '') + '.');
+    if (shouldEnd(state)) finishGame(state);
+    return { ok: true };
+  };
+
+  /* ==================================================================== *
+   * ACTION — gerrymander (free, once/turn; twice with Election Fever)
+   * ==================================================================== */
+  S.gerryLimit = function (p) { return hasPower(p, 'showstopper', 5) ? 2 : 1; };
+
+  S.canGerryFrom = function (state, p, zoneId) {
+    // You may gerrymander voters out of a zone where you are the strict leader.
+    return zoneLeader(state, zoneId) === p.id && !state.zones[zoneId].majorityBy;
+  };
+
+  S.gerrymander = function (state, fromZoneId, slotIdx, toZoneId) {
+    if (state.phase !== 'main') return { ok: false, error: 'Game not running.' };
+    var p = current(state);
+    if (p._gerryBlocked) return { ok: false, error: 'Red tape blocks your gerrymander this turn.' };
+    if (p.gerryUsed >= S.gerryLimit(p)) return { ok: false, error: 'No gerrymander left this turn.' };
+    var from = state.zones[fromZoneId], to = state.zones[toZoneId];
+    if (!from || !to) return { ok: false, error: 'Bad zones.' };
+    if (S.zoneMeta(fromZoneId).adj.indexOf(toZoneId) < 0) return { ok: false, error: 'Zones are not adjacent.' };
+    if (to.majorityBy) return { ok: false, error: 'Target zone already decided.' };
+    if (!S.canGerryFrom(state, p, fromZoneId)) return { ok: false, error: 'You need a clear lead in the source zone to gerrymander it.' };
+    var slot = from.slots[slotIdx];
+    if (!slot || !slot.owner) return { ok: false, error: 'No voter there.' };
+    if (slot.fixed) return { ok: false, error: 'That voter is locked (majority or volatile).' };
+    var dest = emptySlotIdxs(to);
+    if (!dest.length) return { ok: false, error: 'No room in the target zone.' };
+
+    var movedOwner = slot.owner;
+    var di = dest[0], dslot = to.slots[di];
+    dslot.owner = movedOwner; dslot.flipped = false;
+    slot.owner = null; slot.flipped = false;
+    if (dslot.volatile) { dslot.fixed = true; state.pendingHeadlines.push({ playerId: movedOwner, zoneId: toZoneId }); }
+
+    p.gerryUsed++;
+    evalZone(state, toZoneId);
+    log(state, '🗺️ ' + p.name + ' gerrymanders a voter from ' + S.zoneMeta(fromZoneId).name + ' into ' + S.zoneMeta(toZoneId).name + '.');
+    if (shouldEnd(state)) finishGame(state);
+    return { ok: true };
+  };
+
+  /* ==================================================================== *
+   * ACTION — trade with the reserve (exchange)
+   * ==================================================================== */
+  S.tradeReserve = function (state, giveKey, getKey) {
+    if (state.ap < 1) return { ok: false, error: 'No actions left.' };
+    var p = current(state);
+    if (giveKey === getKey) return { ok: false, error: 'Pick two different resources.' };
+    var rate = hasPower(p, 'capitalist', 3) ? 1 : 2; // Prospecting: 1→2 (give 1 get 2). Base: give 2 get 1.
+    var gain = hasPower(p, 'capitalist', 3) ? 2 : 1;
+    if ((p.resources[giveKey] || 0) < rate) return { ok: false, error: 'Not enough ' + S.resMeta(giveKey).name + '.' };
+    p.resources[giveKey] -= rate; state.reserve[giveKey] += rate;
+    grantFromReserve(state, p, (function () { var o = {}; o[getKey] = gain; return o; })());
+    state.ap--;
+    log(state, '🔁 ' + p.name + ' trades ' + rate + ' ' + S.resMeta(giveKey).icon + ' → ' + gain + ' ' + S.resMeta(getKey).icon + '.');
+    return { ok: true };
+  };
+
+  /* ==================================================================== *
+   * CONSPIRACY — buy (costs 1 AP) & play (free)
+   * ==================================================================== */
+  S.buyConspiracy = function (state) {
+    if (state.ap < 1) return { ok: false, error: 'No actions left.' };
+    var p = current(state);
+    if (p.conspiracies.length >= CONFIG.conspiracyHandMax) return { ok: false, error: 'Conspiracy hand is full.' };
+    if (!state.conspiracyDeck.length) return { ok: false, error: 'No conspiracies left.' };
+    var card = state.conspiracyDeck[state.conspiracyDeck.length - 1];
+    if (totalRes(p) < card.cost) return { ok: false, error: 'You cannot afford the conspiracy (' + card.cost + ').' };
+    payAny(state, p, card.cost);
+    state.conspiracyDeck.pop();
+    p.conspiracies.push(card);
+    state.ap--;
+    log(state, '🕵️ ' + p.name + ' buys a conspiracy card.');
     return { ok: true, card: card };
   };
 
-  /* ---- Action: Influence a voter bloc --------------------------------- */
-  /**
-   * payment: optional map {resourceKey: amount}. If omitted, the engine
-   * auto-pays from the player's richest stockpiles.
-   */
-  S.actionInfluence = function (state, blocId, payment) {
-    if (state.phase !== 'main') return { ok: false, error: 'Game is not in play.' };
-    if (state.ap <= 0) return { ok: false, error: 'No actions left this turn.' };
-    var p = currentPlayer(state);
-    var mi = state.market.findIndex(function (b) { return b.id === blocId; });
-    if (mi < 0) return { ok: false, error: 'That bloc is not in the market.' };
-    var bloc = state.market[mi];
-    var cost = influenceCost(p, bloc, state.swing);
-    if (totalResources(p) < cost) {
-      return { ok: false, error: 'Need ' + cost + ' resources to win ' + bloc.name + ' (have ' + totalResources(p) + ').' };
-    }
-
-    // Build payment.
-    var pay = payment ? Object.assign({}, payment) : autoPayment(p, cost);
-    var paid = 0;
-    Object.keys(pay).forEach(function (k) { paid += pay[k]; });
-    if (paid < cost) return { ok: false, error: 'Payment of ' + paid + ' is below cost ' + cost + '.' };
-    // Validate the player owns what they offered.
-    for (var k in pay) {
-      if (pay[k] > p.resources[k]) return { ok: false, error: 'Not enough ' + k + ' to pay.' };
-    }
-    // Deduct exactly `cost` worth, preferring the offered mix.
-    var remaining = cost;
-    Object.keys(pay).forEach(function (key) {
-      if (remaining <= 0) return;
-      var take = Math.min(pay[key], remaining);
-      refund(state, p, key, take);
-      remaining -= take;
-    });
-
-    // Capture.
-    state.market.splice(mi, 1);
-    p.voters.push(bloc);
-    p.votes += bloc.votes;
-    p.discountNext = false;
-    log(state, '✅ ' + p.name + ' wins over ' + bloc.name + ' (+' + bloc.votes + ' votes, paid ' + cost + ') — now ' + p.votes + ' votes.');
-
-    // Capturing a bloc earns a conspiracy card (adapt & create problems).
-    if (state.conspiracyDeck.length && p.conspiracyHand.length < CONFIG.conspiracyHandMax) {
-      var cc = state.conspiracyDeck.pop();
-      p.conspiracyHand.push(cc);
-      log(state, '🗂️ ' + p.name + ' draws a conspiracy card.');
-    }
-
-    fillMarket(state);
-    spendAp(state, 1);
-
-    if (p.votes >= state.winTarget) return endGame(state, p.name + ' commands a majority!');
-    if (isExhausted(state)) return endGame(state, 'No voter blocs remain to contest.');
-    return { ok: true, bloc: bloc, cost: cost };
-  };
-
-  /* ---- Action: Play a Conspiracy -------------------------------------- */
-  S.actionConspiracy = function (state, cardId, targetId, opts) {
-    if (state.phase !== 'main') return { ok: false, error: 'Game is not in play.' };
-    if (state.ap <= 0) return { ok: false, error: 'No actions left this turn.' };
-    var p = currentPlayer(state);
-    var idx = p.conspiracyHand.findIndex(function (c) { return c.id === cardId; });
-    if (idx < 0) return { ok: false, error: 'That conspiracy is not in hand.' };
-    var card = p.conspiracyHand[idx];
-    opts = opts || {};
-
-    var target = null;
-    if (card.target === 'opponent') {
-      target = targetId ? playerById(state, targetId) : null;
-      if (!target || target.id === p.id) return { ok: false, error: 'Choose a rival to target.' };
-    }
-    if (card.target === 'market' && card.effect === 'grab_market') {
-      if (!opts.blocId) return { ok: false, error: 'Choose a market bloc to seize.' };
-    }
-
-    var res = resolveConspiracy(state, p, card, target, opts);
+  S.playConspiracy = function (state, handIdx, args) {
+    var p = current(state);
+    var card = p.conspiracies[handIdx];
+    if (!card) return { ok: false, error: 'No such card.' };
+    var res = applyConspiracy(state, p, card, args || {});
     if (!res.ok) return res;
-
-    // Discard the played card.
-    p.conspiracyHand.splice(idx, 1);
-    state.conspiracyDiscard.push(card);
-    if (!res.free) spendAp(state, 1);
-
-    if (p.votes >= state.winTarget) return endGame(state, p.name + ' commands a majority!');
-    if (isExhausted(state)) return endGame(state, 'No voter blocs remain to contest.');
+    p.conspiracies.splice(handIdx, 1);
+    log(state, '💥 ' + p.name + ' plays ' + card.name + ' — ' + card.desc);
+    if (shouldEnd(state)) finishGame(state);
     return { ok: true };
   };
 
-  function resolveConspiracy(state, p, card, target, opts) {
-    var e = card.effect;
-    switch (e) {
-      case 'gain_intel':    grant(state, p, 'intel', 3);    log(state, '🕵️ ' + p.name + ' plays ' + card.name + ' (+3 Intel).'); return { ok: true };
-      case 'gain_funds':    grant(state, p, 'funds', 3);    log(state, '💰 ' + p.name + ' plays ' + card.name + ' (+3 Funds).'); return { ok: true };
-      case 'gain_cadre':    grant(state, p, 'cadre', 3);    log(state, '👥 ' + p.name + ' plays ' + card.name + ' (+3 Cadre).'); return { ok: true };
-      case 'gain_media':    grant(state, p, 'media', 3);    log(state, '📺 ' + p.name + ' plays ' + card.name + ' (+3 Media).'); return { ok: true };
-      case 'gain_charisma': grant(state, p, 'charisma', 3); log(state, '🎤 ' + p.name + ' plays ' + card.name + ' (+3 Charisma).'); return { ok: true };
-
-      case 'extra_action':
-        state.ap += 1;
-        log(state, '⚡ ' + p.name + ' plays ' + card.name + ' (+1 action).');
-        return { ok: true, free: true };
-
-      case 'discount_next':
-        p.discountNext = true;
-        log(state, '🤝 ' + p.name + ' plays ' + card.name + ' — next bloc at half price.');
-        return { ok: true };
-
-      case 'extra_peg':
-        if (!p.voters.length) return { ok: false, error: 'No bloc of yours to pad.' };
-        p.votes += 1;
-        log(state, '🗳️ ' + p.name + ' plays ' + card.name + ' (+1 phantom vote, now ' + p.votes + ').');
-        return { ok: true };
-
-      case 'steal_2': case 'steal_3': {
-        var n = e === 'steal_3' ? 3 : 2;
-        var moved = transferResources(state, target, p, n);
-        log(state, '🪙 ' + p.name + ' plays ' + card.name + ' — takes ' + moved + ' resource(s) from ' + target.name + '.');
+  function applyConspiracy(state, p, card, args) {
+    switch (card.effect) {
+      case 'steal2': return snatchFromRichest(state, p, 2);
+      case 'gain3': grantFromReserve(state, p, bestNeed(p, 3)); return { ok: true };
+      case 'drain': state.players.forEach(function (o) { if (o.id !== p.id) loseRandom(state, o, 1); }); return { ok: true };
+      case 'blockgerry': {
+        var t = richestRival(state, p); if (t) t.blockGerry = true; return { ok: true };
+      }
+      case 'refresh': {
+        while (state.voterMarket.length) state.voterDeck.unshift(state.voterMarket.pop());
+        shuffle(state.voterDeck, state.rng);
+        for (var m = 0; m < CONFIG.marketSize && state.voterDeck.length; m++) state.voterMarket.push(state.voterDeck.pop());
         return { ok: true };
       }
-      case 'reveal_steal': {
-        // Steal up to 2 of the target's richest single resource type.
-        var key = richestType(target);
-        var amt = Math.min(2, target.resources[key]);
-        target.resources[key] -= amt; p.resources[key] += amt;
-        log(state, '🔎 ' + p.name + ' plays ' + card.name + ' — steals ' + amt + ' ' + resName(key) + ' from ' + target.name + '.');
-        return { ok: true };
-      }
-      case 'loot_half': case 'loot_quarter': {
-        var frac = e === 'loot_half' ? 0.5 : 0.25;
-        var lost = lootResources(state, target, frac);
-        log(state, '💥 ' + p.name + ' plays ' + card.name + ' — ' + target.name + ' loses ' + lost + ' resource(s).');
-        return { ok: true };
-      }
-      case 'skip_income':
-        target.skipIncome = true;
-        log(state, '🚫 ' + p.name + ' plays ' + card.name + ' — ' + target.name + ' skips next income.');
-        return { ok: true };
-      case 'lock_action':
-        target.lockedActions = (target.lockedActions || 0) + 1;
-        log(state, '⛓️ ' + p.name + ' plays ' + card.name + ' — ' + target.name + ' loses an action next turn.');
-        return { ok: true };
-
-      case 'shift_ideology': {
-        var ax = S.AXES[Math.floor(state.rng() * S.AXES.length)];
-        var dir = state.rng() < 0.5 ? 2 : -2;
-        target.ideology[ax.key] += dir;
-        log(state, '🌀 ' + p.name + ' plays ' + card.name + ' — ' + target.name + '\'s ' + ax.name + ' shifts ' + (dir > 0 ? '→' : '←') + '.');
-        return { ok: true };
-      }
-
-      case 'lose_voter': case 'steal_voter': {
-        if (!target.voters.length) return { ok: false, error: target.name + ' controls no voter blocs.' };
-        // Take their weakest bloc.
-        target.voters.sort(function (a, b) { return a.votes - b.votes; });
-        var bloc = target.voters.shift();
-        target.votes -= bloc.votes;
-        if (e === 'steal_voter') {
-          p.voters.push(bloc); p.votes += bloc.votes;
-          log(state, '🎯 ' + p.name + ' plays ' + card.name + ' — steals ' + bloc.name + ' from ' + target.name + '.');
-        } else {
-          state.market.push(bloc); // back to the masses
-          log(state, '📉 ' + p.name + ' plays ' + card.name + ' — ' + target.name + ' loses ' + bloc.name + ' back to the masses.');
-        }
-        return { ok: true };
-      }
-
-      case 'grab_market': {
-        var mi = state.market.findIndex(function (b) { return b.id === opts.blocId; });
-        if (mi < 0) return { ok: false, error: 'That bloc is not in the market.' };
-        var grabbed = state.market.splice(mi, 1)[0];
-        p.voters.push(grabbed); p.votes += grabbed.votes;
-        fillMarket(state);
-        log(state, '📰 ' + p.name + ' plays ' + card.name + ' — seizes ' + grabbed.name + ' for free (+' + grabbed.votes + ' votes).');
+      case 'evict1': return evictVoters(state, p, 1, args);
+      case 'convert1': return convertVoters(state, p, 1, args);
+      case 'freevoter': {
+        if (!args.zoneId) return { ok: false, error: 'Pick a zone for the free voter.' };
+        var zone = state.zones[args.zoneId];
+        if (!zone || zone.majorityBy) return { ok: false, error: 'Cannot place there.' };
+        var e = emptySlotIdxs(zone); if (!e.length) return { ok: false, error: 'No room.' };
+        var slot = zone.slots[e[0]]; slot.owner = p.id;
+        if (slot.volatile) { slot.fixed = true; state.pendingHeadlines.push({ playerId: p.id, zoneId: args.zoneId }); }
+        evalZone(state, args.zoneId);
         return { ok: true };
       }
     }
-    return { ok: false, error: 'Unknown conspiracy effect.' };
+    return { ok: false, error: 'Unknown conspiracy.' };
   }
 
-  /* ---- Conspiracy sub-helpers ---------------------------------------- */
-  function richestType(p) {
-    var best = S.RESOURCES[0].key;
-    S.RESOURCES.forEach(function (r) { if (p.resources[r.key] > p.resources[best]) best = r.key; });
-    return best;
-  }
-  function transferResources(state, from, to, n) {
-    var moved = 0;
-    while (moved < n && totalResources(from) > 0) {
-      var key = richestType(from);
-      from.resources[key]--; to.resources[key]++; moved++;
-    }
-    return moved;
-  }
-  function lootResources(state, p, frac) {
-    var total = totalResources(p);
-    var toLose = Math.floor(total * frac);
-    var lost = 0;
-    while (lost < toLose && totalResources(p) > 0) {
-      var key = richestType(p);
-      refund(state, p, key, 1); lost++;
-    }
-    return lost;
-  }
-
-  /* ---- Payment helper ------------------------------------------------- */
-  function autoPayment(p, cost) {
-    var pay = {};
-    var remaining = cost;
-    // Spend from the most abundant types first.
-    var keys = S.RESOURCES.map(function (r) { return r.key; })
-      .sort(function (a, b) { return p.resources[b] - p.resources[a]; });
-    keys.forEach(function (key) {
-      if (remaining <= 0) return;
-      var take = Math.min(p.resources[key], remaining);
-      if (take > 0) { pay[key] = take; remaining -= take; }
-    });
-    return pay;
-  }
-  S.autoPayment = autoPayment;
-
-  /* ---- End conditions ------------------------------------------------- */
-  function isExhausted(state) {
-    return state.market.length === 0 && state.voterDeck.length === 0;
-  }
-  function endGame(state, reason) {
-    state.phase = 'ended';
-    // Winner = most votes; tie broken by fewer resources spent (more votes-per is implicit).
-    var ranked = state.players.slice().sort(function (a, b) {
-      if (b.votes !== a.votes) return b.votes - a.votes;
-      return b.voters.length - a.voters.length;
-    });
-    state.winner = ranked[0].id;
-    log(state, '🏆 ' + reason + ' Winner: ' + ranked[0].name + ' with ' + ranked[0].votes + ' votes.');
-    return { ok: true, ended: true, winner: ranked[0].id };
-  }
-  S.standings = function (state) {
-    return state.players.slice().sort(function (a, b) {
-      if (b.votes !== a.votes) return b.votes - a.votes;
-      return b.voters.length - a.voters.length;
-    });
+  /* ==================================================================== *
+   * POWERS — active abilities at levels 3/5 (once per turn each)
+   * ==================================================================== */
+  S.usePower = function (state, idgKey, level, args) {
+    var p = current(state);
+    if (!hasPower(p, idgKey, level)) return { ok: false, error: 'Power not unlocked.' };
+    var lockKey = idgKey + level;
+    if (p.powersUsed[lockKey]) return { ok: false, error: 'Already used this turn.' };
+    var res = runPower(state, p, idgKey, level, args || {});
+    if (!res.ok) return res;
+    p.powersUsed[lockKey] = true;
+    if (shouldEnd(state)) finishGame(state);
+    return res;
   };
 
-  /* ---- Small formatting helpers used in the log ----------------------- */
-  function resName(key) {
-    var r = S.RESOURCES.find(function (x) { return x.key === key; });
-    return r ? (r.icon + ' ' + r.name) : key;
+  function runPower(state, p, idgKey, level, args) {
+    // Supremo L3 Donations — snatch 2 resources
+    if (idgKey === 'supremo' && level === 3) return snatchFromRichest(state, p, 2);
+    // Supremo L5 Payback — discard up to 2 rival voters
+    if (idgKey === 'supremo' && level === 5) return evictVoters(state, p, 2, args);
+    // Capitalist L5 Breaking Ground — evict up to 3 voters
+    if (idgKey === 'capitalist' && level === 5) return evictVoters(state, p, 3, args);
+    // Idealist L5 Tough Love — convert up to 2 rival voters
+    if (idgKey === 'idealist' && level === 5) return convertVoters(state, p, 2, args);
+    // Passive powers have no active use.
+    return { ok: false, error: 'That power is passive (auto-applied).' };
   }
-  function axisName(key) {
-    var a = S.AXES.find(function (x) { return x.key === key; });
-    return a ? a.name : key;
+
+  /* ---- shared power/conspiracy mechanics ----------------------------- */
+  function evictVoters(state, p, n, args) {
+    // args.targets = [{zoneId, slotIdx}], must be unlocked rival (or any) voters.
+    var targets = (args.targets || []).slice(0, n);
+    if (!targets.length) return { ok: false, error: 'Select voter(s) to evict.' };
+    var done = 0;
+    targets.forEach(function (t) {
+      var zone = state.zones[t.zoneId]; if (!zone || zone.majorityBy) return;
+      var slot = zone.slots[t.slotIdx]; if (!slot || !slot.owner || slot.fixed) return;
+      slot.owner = null; slot.flipped = false; done++;
+    });
+    if (!done) return { ok: false, error: 'No valid (unlocked) voters to evict.' };
+    return { ok: true, evicted: done };
   }
-  function summariseGrant(arr) {
-    if (!arr.length) return 'nothing (bank tapped out)';
-    var counts = {};
-    arr.forEach(function (k) { counts[k] = (counts[k] || 0) + 1; });
-    return Object.keys(counts).map(function (k) { return counts[k] + '× ' + resName(k); }).join(', ');
+  function convertVoters(state, p, n, args) {
+    var targets = (args.targets || []).slice(0, n);
+    if (!targets.length) return { ok: false, error: 'Select rival voter(s) to convert.' };
+    var done = 0;
+    targets.forEach(function (t) {
+      var zone = state.zones[t.zoneId]; if (!zone || zone.majorityBy) return;
+      var slot = zone.slots[t.slotIdx]; if (!slot || !slot.owner || slot.fixed || slot.owner === p.id) return;
+      slot.owner = p.id; done++;
+      if (slot.volatile) { slot.fixed = true; state.pendingHeadlines.push({ playerId: p.id, zoneId: t.zoneId }); }
+      evalZone(state, t.zoneId);
+    });
+    if (!done) return { ok: false, error: 'No valid rival voters to convert.' };
+    return { ok: true, converted: done };
   }
-  S.resName = resName;
-  S.axisName = axisName;
+  function snatchFromRichest(state, p, n) {
+    var t = richestRival(state, p);
+    if (!t || totalRes(t) === 0) return { ok: false, error: 'No rival has resources to snatch.' };
+    for (var i = 0; i < n; i++) {
+      var best = null;
+      S.RESOURCES.forEach(function (r) { if (t.resources[r.key] > 0 && (!best || t.resources[r.key] > t.resources[best])) best = r.key; });
+      if (best == null) break;
+      t.resources[best]--; p.resources[best]++;
+    }
+    trimToCap(state, p);
+    return { ok: true };
+  }
+  function richestRival(state, p) {
+    var best = null;
+    state.players.forEach(function (o) { if (o.id !== p.id && (!best || totalRes(o) > totalRes(best))) best = o; });
+    return best;
+  }
+
+  /* ---- resource loss helpers ----------------------------------------- */
+  function loseResources(state, p, n) { for (var i = 0; i < n; i++) loseTop(state, p, 1); }
+  function loseTop(state, p, n) {
+    for (var i = 0; i < n; i++) {
+      var best = null;
+      S.RESOURCES.forEach(function (r) { if (p.resources[r.key] > 0 && (!best || p.resources[r.key] > p.resources[best])) best = r.key; });
+      if (best == null) return;
+      p.resources[best]--; state.reserve[best]++;
+    }
+  }
+  function loseRandom(state, p, n) {
+    for (var i = 0; i < n; i++) {
+      var have = S.RESOURCES.filter(function (r) { return p.resources[r.key] > 0; });
+      if (!have.length) return;
+      var pick = have[Math.floor(state.rng() * have.length)].key;
+      p.resources[pick]--; state.reserve[pick]++;
+    }
+  }
+  function bestNeed(p, n) { // grant the player their lowest resources (round it out)
+    var out = emptyRes();
+    for (var i = 0; i < n; i++) {
+      var low = null;
+      S.RESOURCES.forEach(function (r) { if (low == null || (p.resources[r.key] + out[r.key]) < (p.resources[low] + out[low])) low = r.key; });
+      out[low]++;
+    }
+    return out;
+  }
+  function payAny(state, p, amount) {
+    // Spend `amount` total resources, taking from the most abundant first.
+    for (var i = 0; i < amount; i++) {
+      var best = null;
+      S.RESOURCES.forEach(function (r) { if (p.resources[r.key] > 0 && (!best || p.resources[r.key] > p.resources[best])) best = r.key; });
+      if (best == null) break;
+      p.resources[best]--; state.reserve[best]++;
+    }
+  }
+
+  /* ==================================================================== *
+   * END / SCORING
+   * ==================================================================== */
+  function finishGame(state) {
+    if (state.phase === 'ended') return { ok: true };
+    state.phase = 'ended';
+    var ranked = state.players.slice().sort(function (a, b) {
+      if (b.score !== a.score) return b.score - a.score;
+      return boardVoters(state, b.id) - boardVoters(state, a.id);
+    });
+    state.winner = ranked[0].id;
+    log(state, '🏆 The election is decided! ' + ranked[0].name + ' wins with ' + ranked[0].score + ' majority points.');
+    return { ok: true };
+  }
+  S.finishGame = finishGame;
+
+  function boardVoters(state, pid) {
+    var n = 0;
+    S.ZONES.forEach(function (z) { state.zones[z.id].slots.forEach(function (s) { if (s.owner === pid) n++; }); });
+    return n;
+  }
+  S.boardVoters = boardVoters;
+
+  // Live standings (for UI): score + provisional leads in undecided zones.
+  S.standings = function (state) {
+    return state.players.map(function (p) {
+      return { id: p.id, name: p.name, color: p.color, score: p.score, voters: boardVoters(state, p.id) };
+    }).sort(function (a, b) { return b.score - a.score || b.voters - a.voters; });
+  };
 
 })(window.SHASN);
