@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Halftone Studio — video & image stylizer</title>
+  <link rel="stylesheet" href="css/halftone.css">
+</head>
+<body>
+  <div id="app">
+    <header class="header">
+      <div>
+        <h1>HALFTONE<span>STUDIO</span></h1>
+        <div class="subtitle">Turn any image, GIF or video into red-and-black ink art, halftone print, pop art &amp; more</div>
+      </div>
+      <nav>
+        <a href="art.html">Art Studio</a> ·
+        <a href="ironman.html">Mark 85</a> ·
+        <a href="index.html">Shashn</a>
+      </nav>
+    </header>
+
+    <main class="main">
+      <aside class="controls">
+        <div class="group">
+          <h3>Input</h3>
+          <div class="dropzone" id="dropzone">
+            <span>Drop image / GIF / video, or click to upload</span>
+            <span class="hint">PNG · JPG · WebP · GIF · MP4 · WebM · MOV</span>
+            <input type="file" id="file-input" accept="image/*,video/*">
+          </div>
+          <div class="url-line">
+            <input type="url" id="url-input" placeholder="…or paste a URL (mp4 / YouTube / tweet)">
+            <button class="btn" id="url-go">Load</button>
+          </div>
+          <div class="url-hint">YouTube/X links need <code>python3 serve.py</code> + yt-dlp (see README)</div>
+          <div id="status"></div>
+        </div>
+
+        <div class="group">
+          <h3>Style</h3>
+          <div id="style-picker"></div>
+        </div>
+
+        <div class="group">
+          <h3>Palette</h3>
+          <div id="palette-row"></div>
+          <div class="color-line">
+            <label>Ink <input type="color" id="ctl-fg" value="#111111"></label>
+            <label>Paper <input type="color" id="ctl-bg" value="#e8332a"></label>
+          </div>
+          <div class="toggle-line">
+            <span>Invert</span>
+            <input type="checkbox" id="ctl-invert">
+          </div>
+        </div>
+
+        <div class="group">
+          <h3>Adjust</h3>
+          <div class="slider">
+            <div class="lab"><span>Threshold / detail</span><span class="val" id="ctl-threshold-value"></span></div>
+            <input type="range" id="ctl-threshold" min="0" max="1" step="0.01" value="0.5">
+          </div>
+          <div class="slider">
+            <div class="lab"><span>Contrast</span><span class="val" id="ctl-contrast-value"></span></div>
+            <input type="range" id="ctl-contrast" min="0" max="1" step="0.01" value="0.38">
+          </div>
+          <div class="slider">
+            <div class="lab"><span>Roughness</span><span class="val" id="ctl-roughness-value"></span></div>
+            <input type="range" id="ctl-roughness" min="0" max="1" step="0.01" value="0.55">
+          </div>
+          <div class="slider">
+            <div class="lab"><span>Dot / stroke size</span><span class="val" id="ctl-dot-value"></span></div>
+            <input type="range" id="ctl-dot" min="0" max="1" step="0.01" value="0.5">
+          </div>
+          <div class="slider">
+            <div class="lab"><span>Edge ink</span><span class="val" id="ctl-edge-value"></span></div>
+            <input type="range" id="ctl-edge" min="0" max="1" step="0.01" value="0.45">
+          </div>
+        </div>
+
+        <div class="group">
+          <h3>Playback &amp; export</h3>
+          <button class="btn" id="ctl-play" disabled>▶ Play</button>
+          <button class="btn" id="ctl-frame">📷 Save frame PNG</button>
+          <button class="btn primary" id="ctl-record">⏺ Record WebM</button>
+        </div>
+      </aside>
+
+      <section class="stage-area">
+        <div class="stage-wrap">
+          <canvas id="stage" width="720" height="405"></canvas>
+          <div class="empty-state">Upload an image, GIF or video to get started</div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="js/art/utils.js"></script>
+  <script src="js/art/trace.js"></script>
+  <script src="js/halftone/styles.js"></script>
+  <script src="js/halftone/media.js"></script>
+  <script src="js/halftone/main.js"></script>
+</body>
+</html>
