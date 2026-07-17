@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MARK 85 — Holographic Suit Console</title>
+  <link rel="stylesheet" href="css/ironman.css">
+</head>
+<body>
+  <div id="app">
+    <div class="stage-wrap">
+      <canvas id="stage"></canvas>
+    </div>
+
+    <div class="hud-title">
+      <h1>Mark 85</h1>
+      <div class="sub">Stark Industries · Holographic Schematic</div>
+      <div class="sub"><a class="back-link" href="index.html">← other experiments</a></div>
+    </div>
+    <div class="hud-hint">drag to orbit · scroll to zoom</div>
+
+    <aside class="panel">
+      <h2>Suit Console</h2>
+
+      <div class="ctl">
+        <div class="ctl-label"><span>Hologram color</span></div>
+        <div class="color-line">
+          <input type="color" id="ctl-color" value="#31c8ff">
+          <button class="chip" data-color="#31c8ff" style="background:#31c8ff" title="Stark blue"></button>
+          <button class="chip" data-color="#ff9d33" style="background:#ff9d33" title="Repulsor gold"></button>
+          <button class="chip" data-color="#ff4d5e" style="background:#ff4d5e" title="Mark red"></button>
+          <button class="chip" data-color="#57ff9a" style="background:#57ff9a" title="Radar green"></button>
+          <button class="chip" data-color="#c07bff" style="background:#c07bff" title="Nano violet"></button>
+        </div>
+      </div>
+
+      <div class="ctl">
+        <div class="ctl-label"><span>Opacity</span><span class="val" id="ctl-opacity-value"></span></div>
+        <input type="range" id="ctl-opacity" min="0.1" max="1" step="0.01" value="0.85">
+      </div>
+
+      <div class="ctl">
+        <div class="ctl-label"><span>Scanlines</span><span class="val" id="ctl-scanlines-value"></span></div>
+        <input type="range" id="ctl-scanlines" min="0" max="1" step="0.01" value="0.55">
+      </div>
+
+      <div class="ctl">
+        <div class="ctl-label"><span>Glitch</span><span class="val" id="ctl-glitch-value"></span></div>
+        <input type="range" id="ctl-glitch" min="0" max="1" step="0.01" value="0.25">
+      </div>
+
+      <div class="ctl">
+        <div class="ctl-label"><span>Spin speed</span><span class="val" id="ctl-speed-value"></span></div>
+        <input type="range" id="ctl-speed" min="0" max="2" step="0.01" value="0.35">
+      </div>
+
+      <div class="ctl">
+        <div class="ctl-label"><span>Exploded view</span><span class="val" id="ctl-explode-value"></span></div>
+        <input type="range" id="ctl-explode" min="0" max="1" step="0.01" value="0">
+      </div>
+
+      <div class="ctl">
+        <div class="ctl-label"><span>Reactor pulse</span><span class="val" id="ctl-pulse-value"></span></div>
+        <input type="range" id="ctl-pulse" min="0" max="1" step="0.01" value="0.6">
+      </div>
+
+      <div class="ctl toggle-line">
+        <span>Wireframe</span>
+        <input type="checkbox" id="ctl-wireframe">
+      </div>
+
+      <button class="btn" id="ctl-reboot">⟳ Re-run boot sequence</button>
+    </aside>
+  </div>
+
+  <script type="module" src="js/ironman/main.js"></script>
+</body>
+</html>
