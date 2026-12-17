@@ -122,6 +122,10 @@ button,input{font:inherit;color:inherit}
 .story{margin:12px 0 0;font-size:16px;line-height:1.55}
 .note{margin:22px 0 0;padding:16px 18px;border-radius:14px;background:var(--goo);color:var(--goo-ink);font-size:17px;line-height:1.45}
 .note b{font:700 13px var(--ui);display:block;margin-bottom:2px;opacity:.9}
+.new{font:700 12px var(--ui);background:var(--goo);color:var(--goo-ink);border-radius:999px;padding:2px 9px;letter-spacing:.02em}
+.src{margin:18px 0 0;font:14px/1.6 var(--ui)}
+.src span{color:var(--soft);display:block;font-size:13px}
+.src a{color:var(--ink);text-decoration-color:var(--goo);text-underline-offset:3px;overflow-wrap:anywhere;margin-right:14px;display:inline-block}
 
 /* ---------- atlas ---------- */
 .atlas{margin-top:26px}
@@ -173,7 +177,7 @@ footer .in{max-width:1240px;margin:0 auto;display:flex;flex-wrap:wrap;gap:8px 32
     <h1>Driptionary</h1>
     <div>
       <p class="sub">The unabridged dictionary of the internet's rudest words — what they mean, who started them, and where on Earth they hit hardest.</p>
-      <p class="facts"><span><b id="n-entries">45</b> entries</span><span><b>0</b> slurs</span><span><b>1</b> frog deity</span><span><b>2</b> appearances by Ohio</span></p>
+      <p class="facts"><span><b id="n-entries">45</b> entries</span><span><b>0</b> slurs</span><span><b>1</b> frog deity</span><span><b id="n-ohio">1</b> mentions of Ohio</span></p>
       <p class="policy">Insults, dunks and brainrot only. Slurs aimed at race, religion, gender, sexuality or disability are left out on purpose — this dictionary has standards. They are low, but they exist.</p>
     </div>
   </div>
@@ -210,6 +214,7 @@ footer .in{max-width:1240px;margin:0 auto;display:flex;flex-wrap:wrap;gap:8px 32
     <div class="conf" id="s-conf"></div>
     <p class="story" id="s-story"></p>
     <p class="note" id="s-note"></p>
+    <p class="src" id="s-src" hidden></p>
     <section class="atlas" aria-label="World map">
       <div class="head">
         <h3 id="atlas-h">Where it lives</h3>
@@ -234,400 +239,19 @@ footer .in{max-width:1240px;margin:0 auto;display:flex;flex-wrap:wrap;gap:8px 32
 
 <script>
 {
-const C={US:['840','United States'],CA:['124','Canada'],GB:['826','United Kingdom'],AU:['036','Australia'],NZ:['554','New Zealand'],JP:['392','Japan'],KR:['410','South Korea'],ES:['724','Spain'],GE:['268','Georgia'],BR:['076','Brazil'],DE:['276','Germany'],FR:['250','France'],IN:['356','India'],PH:['608','Philippines'],NG:['566','Nigeria'],SE:['752','Sweden'],IE:['372','Ireland'],HU:['348','Hungary'],RU:['643','Russia'],BY:['112','Belarus'],PL:['616','Poland'],CN:['156','China'],ID:['360','Indonesia'],TH:['764','Thailand']};
-const NUM={};for(const k in C)NUM[C[k][0]]=k;
 
 const SPICE=['','Playground','Cheeky','Rude','Mean','Radioactive'];
 const CONF={paper:['Paper trail','the early uses are on record'],credited:['Widely credited','the usual story, not airtight'],murky:['Murky','nobody can point to a first use'],folk:['Folk legend','the origin story is probably a myth']};
 
-const D=[
-{id:'based',t:'based',p:'/bayst/',pos:'adj.',s:2,cat:'Clout',
- def:'Holding an opinion without caring who it offends; also used as praise for someone who does.',
- chat:'"Based" means you said the quiet part out loud and I respect it.',
- grand:'What you used to call "having a spine," except the spine now usually belongs to a stranger with a cartoon avatar.',
- ex:'"Pineapple on pizza should be illegal." — "Based."',
- who:'Rapper Lil B ("The BasedGod")',when:'Late 2000s',where:'Bay Area rap → Twitter → forums',conf:'paper',
- story:'It started as an insult from "base-head," slang for a crack user. Lil B reclaimed it as being yourself and not worrying what people think. The internet then used it to defend absolutely everything.',
- note:'Proof that any word can be laundered if you say it with enough confidence.',o:'US',h:['GB','CA','AU','BR']},
-{id:'cope',t:'cope',p:'/kohp/',pos:'interj.',s:3,cat:'Dunk',
- def:'A one-word reply accusing someone of soothing themselves with excuses after losing.',
- chat:'You lost, and now you\'re typing paragraphs. That\'s cope.',
- grand:'Like saying "sour grapes," delivered by a teenager who has also never won an argument.',
- ex:'Five paragraphs about a video game patch? Cope.',
- who:'No known coiner',when:'2010s; peaked around 2019',where:'Image boards → Twitter → Twitch',conf:'murky',
- story:'"Coping" was therapy language for decades. Image boards turned it into a weapon, then bolted on "seethe" and the Twitch-born "mald" (mad, plus going bald) to make a full three-course insult.',
- note:'The most efficient insult ever engineered: one syllable, zero evidence, unlimited smugness.',o:'US',h:['GB','CA','AU']},
-{id:'copium',t:'copium',p:'/KOH-pee-um/',pos:'n.',s:2,cat:'Gamer',
- def:'An imaginary inhaled substance that lets fans believe their team, game or stock will come back.',
- chat:'Huffing copium = "they will definitely fix it next season."',
- grand:'It is hope, except people are laughing at you for having it.',
- ex:'"The update will fix everything." — man on maximum copium',
- who:'Twitch chat',when:'Around 2019–2020',where:'Twitch emote culture',conf:'murky',
- story:'Cope plus opium. It spread as a Twitch emote of a cartoon frog wearing an oxygen mask, deployed whenever a streamer insisted things would get better.',
- note:'The internet\'s most abused substance, sold exclusively through group chats.',o:'US',h:['DE','GB','BR']},
-{id:'ratio',t:'ratio',p:'/RAY-shee-oh/',pos:'n. & v.',s:3,cat:'Dunk',
- def:'When a reply gets more likes than the post it answers — public proof the crowd sided against you.',
- chat:'Got ratio\'d = outvoted on your own post.',
- grand:'Imagine heckling a man at a town meeting and getting louder applause than his speech.',
- ex:'"Sleep is overrated." Reply: "ratio." Twelve thousand likes to forty.',
- who:'No known coiner',when:'Around 2017',where:'Twitter',conf:'murky',
- story:'Twitter users noticed that bad posts collect more replies than likes. By 2017 "ratio" was a verb, and soon a sport, usually stacked as "L + ratio + you fell off."',
- note:'Democracy, but only for dunking.',o:'US',h:['GB','NG','IN']},
-{id:'touch-grass',t:'touch grass',p:'',pos:'v. phr.',s:2,cat:'Insult',
- def:'An order to log off and experience the physical world, implying you have been online so long it shows.',
- chat:'Your takes smell like a gaming chair. Go outside.',
- grand:'"Get some fresh air," sent by someone who is, notably, still online.',
- ex:'"I\'ve played 600 hours this month." — "Touch grass."',
- who:'No known coiner',when:'2020–2021',where:'Twitter, Reddit, gaming servers',conf:'murky',
- story:'It took off while much of the world was stuck indoors, which made it both the meanest and the least achievable insult of 2020.',
- note:'Grass has never been touched more ironically.',o:'US',h:['CA','GB','AU']},
-{id:'skill-issue',t:'skill issue',p:'',pos:'n. phr.',s:3,cat:'Gamer',
- def:'A dismissal that blames a failure entirely on the person — not the game, the controller or the lag.',
- chat:'It\'s not the game. It\'s you.',
- grand:'The modern "a poor workman blames his tools."',
- ex:'"This boss one-shots me every time." — "Skill issue."',
- who:'No known coiner',when:'Popular 2021–2022',where:'Competitive gaming → Twitter',conf:'murky',
- story:'Born in competitive gaming, it escaped into everyday life and is now applied to bad haircuts, failed diets and mortgage rates.',
- note:'The only diagnosis online that requires no medical training whatsoever.',o:'US',h:['GB','KR','BR','PH']},
-{id:'simp',t:'simp',p:'/simp/',pos:'n. & v.',s:3,cat:'Manosphere',
- def:'Someone, usually a man, seen as doing far too much for a person who isn\'t returning the attention.',
- chat:'Sending rent money to a streamer who can\'t pronounce your name = simp behavior.',
- grand:'Short for "simpleton," which tells you how kind the people using it are.',
- ex:'"He held the door for her." — the comments: "simp."',
- who:'No single coiner',when:'Early 1900s; revived 2019',where:'Old slang → West Coast rap → TikTok',conf:'paper',
- story:'An old clipping of "simpleton" that West Coast rap gave a romantic twist in the 1980s and 90s. TikTok dug it up in 2019 and turned basic politeness into a punchable offense.',
- note:'Somehow made being nice the internet\'s most embarrassing crime.',o:'US',h:['GB','PH','AU']},
-{id:'karen',t:'Karen',p:'/KAIR-un/',pos:'n.',s:4,cat:'Insult',
- def:'Stereotype of an entitled, usually middle-aged woman who escalates small inconveniences to a manager — or the police.',
- chat:'"Can I speak to your manager" energy, as a name.',
- grand:'A perfectly nice name, ruined. Still nice for the millions of Karens who never asked for this.',
- ex:'"She asked for the manager of the self-checkout." — "Classic Karen."',
- who:'No known coiner',when:'Popular 2017–2020',where:'Reddit, Black Twitter, viral videos',conf:'murky',
- story:'Earlier jokes about a disliked friend named Karen, including a 2000s stand-up bit, laid the groundwork. It exploded in 2020 when viral videos gave the stereotype faces. Critics call it sexist; defenders say it describes behavior, not a gender.',
- note:'The only insult that makes real Karens show ID to prove their innocence.',o:'US',h:['GB','AU','CA','NZ']},
-{id:'ok-boomer',t:'OK boomer',p:'',pos:'interj.',s:3,cat:'Insult',
- def:'A weary dismissal of an older person\'s opinion, especially about phones, avocado toast or "kids these days."',
- chat:'You\'re wrong and you\'re old, so I\'m not arguing.',
- grand:'The generation gap, compressed into two words and a shrug.',
- ex:'"Back in my day we wrote letters." — "OK boomer."',
- who:'No known coiner',when:'Mid-2010s; viral 2019',where:'Forums → TikTok → a parliament',conf:'paper',
- story:'It floated around forums for years before going viral on TikTok in 2019. That November, New Zealand MP Chlöe Swarbrick fired it at a heckler mid-speech in Parliament, and it went global.',
- note:'History\'s first parliamentary rebuttal that also fits on a hoodie.',o:'US',h:['NZ','GB','AU','CA']},
-{id:'npc',t:'NPC',p:'/en-pee-see/',pos:'n.',s:3,cat:'Insult',
- def:'Someone accused of having no original thoughts — a background character running pre-written dialogue.',
- chat:'He has three opinions and the algorithm handed him all of them.',
- grand:'In video games, "non-player characters" are the townsfolk who repeat one line. Now it\'s anyone you disagree with.',
- ex:'"I agree with whatever the top comment says." — "NPC detected."',
- who:'Anonymous forum users',when:'2018',where:'Image boards ("NPC" cartoon face)',conf:'paper',
- story:'A grey, expressionless cartoon face became the "NPC" meme in 2018, setting off a political meme war and a wave of account bans. Later, "NPC streaming" on TikTok turned it into a job.',
- note:'Typing "NPC" under every post is, itself, extremely NPC behavior.',o:'US',h:['GB','BR','PH']},
-{id:'normie',t:'normie',p:'/NOR-mee/',pos:'n.',s:2,cat:'Insult',
- def:'A person with mainstream taste, presumed to know nothing about the deeper internet.',
- chat:'Someone who thinks memes come from Facebook.',
- grand:'A normal person. The insult is that you are normal.',
- ex:'"My aunt just shared that meme." — "It\'s normie now. It\'s over."',
- who:'No known coiner',when:'2010s',where:'Image boards, Reddit',conf:'murky',
- story:'Forum regulars used it to sneer at newcomers who "ruined" memes by making them popular — which is how every meme dies, so they were technically right.',
- note:'The only insult where the victim is the one heading to brunch.',o:'US',h:['GB','CA','DE']},
-{id:'chad',t:'Chad',p:'/chad/',pos:'n. & adj.',s:3,cat:'Manosphere',
- def:'A mythical confident, handsome, effortlessly successful man; as an adjective, doing something boldly.',
- chat:'Chad replies "k" and still wins.',
- grand:'A ladies\' man with a jawline drawn using a ruler.',
- ex:'"He showed up with no pencil and aced the exam." — "Chad move."',
- who:'No known coiner',when:'2010s',where:'Image boards, dating-resentment forums',conf:'murky',
- story:'Forum culture built an entire caste system around a fictional Chad, whose full forum surname is not printable here. A black-and-white bodybuilder meme later turned him into an absurd monument.',
- note:'No actual person named Chad has ever been consulted.',o:'US',h:['GB','AU','PL']},
-{id:'incel',t:'incel',p:'/IN-sel/',pos:'n.',s:5,cat:'Manosphere',
- def:'Short for "involuntary celibate" — now tied to online communities that blame women for their loneliness, sometimes violently.',
- chat:'Used as an insult for men whose bitterness about dating has become their whole personality.',
- grand:'It started as a support group. It did not stay a support group.',
- ex:'"Every dating app is rigged against me, specifically."',
- who:'A Canadian student known as "Alana"',when:'1997',where:'A personal support website',conf:'paper',
- story:'Coined as a kind, inclusive label for lonely people of any gender. Years later misogynist forums took it over, and its creator has said publicly that she regrets what it became.',
- note:'The internet\'s saddest proof that every kind idea eventually gets a comment section.',o:'CA',h:['US','GB','AU']},
-{id:'sigma',t:'sigma',p:'/SIG-muh/',pos:'n. & adj.',s:2,cat:'Manosphere',
- def:'A self-styled lone-wolf man who claims to reject the social hierarchy while posting about it constantly.',
- chat:'The alpha who doesn\'t text back. Allegedly.',
- grand:'A man who wants to be left alone, announced loudly to millions of strangers.',
- ex:'"He left the party without saying goodbye." — "Sigma."',
- who:'Usually credited to blogger Vox Day',when:'Around 2010; viral 2021',where:'Blogs → YouTube edits → TikTok',conf:'credited',
- story:'It grew out of a pseudo-scientific ranking of men. By 2021, slow-motion edits of film villains turned "sigma" into a joke so big that children now use it to mean literally anything.',
- note:'The lone wolf, now sold in packs of forty million.',o:'US',h:['IN','PH','GB','BR']},
-{id:'glowie',t:'glowie',p:'/GLOH-ee/',pos:'n.',s:4,cat:'Insult',
- def:'Someone suspected of being an undercover federal agent or informant, especially in extremist spaces.',
- chat:'That brand-new account is way too eager to plan something illegal. Glowie.',
- grand:'A spy. They "glow" because they\'re so obvious.',
- ex:'"No posts, joined today, asking where the meeting is?" — "Glowie."',
- who:'Programmer Terry A. Davis (TempleOS)',when:'Late 2010s',where:'His livestreams → forums',conf:'credited',
- story:'Davis, a gifted and seriously ill programmer, claimed federal agents "glow in the dark" — in a phrase that also contained a slur. Forums kept the glow and mostly dropped the rest.',
- note:'Possibly the only slang with an operating system in its backstory.',o:'US',h:['GB','CA']},
-{id:'doomer',t:'doomer',p:'/DOO-mer/',pos:'n.',s:2,cat:'Insult',
- def:'A young person convinced everything is getting worse — usually in a black beanie, smoking, listening to sad post-punk at 3 a.m.',
- chat:'Vibes so bleak they need their own filter.',
- grand:'A pessimist. The beanie is optional; the sighing is not.',
- ex:'"Why save money? The ice caps are melting." — doomer, ordering a third coffee',
- who:'Anonymous forum users',when:'2018',where:'Image boards ("Doomer" cartoon)',conf:'paper',
- story:'A 2018 cartoon of a hollow-eyed young man in a beanie became a whole aesthetic, spawning "doomer music" playlists — heavy on Eastern European post-punk — plus the inevitable "bloomer" for optimists.',
- note:'A Belarusian post-punk band discovers its biggest audience is American teenagers who are sad about rent.',o:'US',h:['BY','RU','PL']},
-{id:'edgelord',t:'edgelord',p:'/EJ-lord/',pos:'n.',s:2,cat:'Insult',
- def:'Someone who says shocking or nihilistic things for attention, then claims it was "just dark humor."',
- chat:'Edgy for the sake of edgy. Trench coat in July.',
- grand:'Every teenager who has ever read one philosophy book and found it profound.',
- ex:'"I don\'t believe in anything. Also, follow my music page."',
- who:'No known coiner',when:'Early 2010s',where:'Reddit, Tumblr, image boards',conf:'murky',
- story:'"Edgy" plus the grandiose "lord," mocking self-appointed rulers of the darkest possible take.',
- note:'Nothing is edgier than a joke everyone has made since 2009.',o:'US',h:['GB','AU']},
-{id:'shitpost',t:'shitpost',p:'',pos:'n. & v.',s:3,cat:'Brainrot',
- def:'A deliberately low-effort, absurd or off-topic post, made to derail, amuse or confuse.',
- chat:'Art made from garbage, by garbage, for garbage.',
- grand:'Writing nonsense in the guest book on purpose.',
- ex:'Answering a serious tax question with a picture of a crab holding a knife.',
- who:'No known coiner',when:'2000s',where:'Comedy forums → image boards → everywhere',conf:'murky',
- story:'2000s forum culture treated it as a sport. Today brands pay people to do it professionally, which is the most shitpost thing that has ever happened.',
- note:'The internet\'s only fully renewable energy source.',o:'US',h:['GB','AU','BR']},
-{id:'troll',t:'troll',p:'/trohl/',pos:'n. & v.',s:2,cat:'Dunk',
- def:'Someone who posts provocations to bait people into anger — or the act of doing it.',
- chat:'They don\'t believe it. They just want you to reply.',
- grand:'From the fishing term "trolling": dragging bait behind a boat to see what bites.',
- ex:'"Actually, the Earth is a cube." — a troll, waiting patiently',
- who:'Usenet regulars',when:'Early 1990s',where:'Usenet newsgroups',conf:'paper',
- story:'Old-timers on Usenet went "trolling for newbies" with obvious bait to catch newcomers. The fishing metaphor merged with the monster under the bridge, and it never left.',
- note:'Began as a hobby. Became, in some places, a salaried position with dental.',o:'US',h:['GB','RU']},
-{id:'noob',t:'noob',p:'/noob/',pos:'n.',s:2,cat:'Gamer',
- def:'A beginner — especially one who doesn\'t know they are one.',
- chat:'n00b = you, in your first week.',
- grand:'A "greenhorn." Spelled with zeros when they\'re really bad.',
- ex:'"How do I jump?" — "Press A, noob."',
- who:'No single coiner',when:'1990s–2000s',where:'"Newbie" → online games',conf:'paper',
- story:'"Newbie" was around long before the web. Gamers shortened it, and the zero spelling "n00b" came from the hacker habit of swapping letters for numbers.',
- note:'Every expert is just a noob who survived the insults.',o:'US',h:['KR','BR','SE','DE']},
-{id:'pwned',t:'pwned',p:'/pohnd/',pos:'v.',s:2,cat:'Gamer',
- def:'Utterly beaten or humiliated — "owned," with the typo kept on purpose.',
- chat:'You didn\'t lose. You got pwned.',
- grand:'Beaten badly. The spelling is a joke; please don\'t correct it.',
- ex:'"He beat me using only a frying pan." — "Pwned."',
- who:'Legend: a map designer\'s typo',when:'Late 1990s–2000s',where:'Strategy games, hacker culture',conf:'folk',
- story:'The famous story says a Warcraft map designer typed "pwned" because P sits next to O. Nobody has ever produced the map. Hacker culture was already using "own" and "pwn" for taking over a computer.',
- note:'The one typo humanity collectively voted to keep.',o:'US',h:['KR','SE']},
-{id:'git-gud',t:'git gud',p:'',pos:'interj.',s:3,cat:'Gamer',
- def:'A dismissive reply to anyone complaining a game is too hard — and to the idea it should be made easier.',
- chat:'Stop whining. Start practicing.',
- grand:'"Get good," in the voice of a pirate who has never been patient.',
- ex:'"This boss is unfair, they should nerf it." — "Git gud."',
- who:'No known coiner',when:'2010s',where:'Fans of punishing action games',conf:'murky',
- story:'It became the unofficial motto of brutally difficult games made in Japan, where the developer\'s cruelty is considered a feature.',
- note:'Gamer therapy, two words long.',o:'US',h:['JP','GB','BR']},
-{id:'kek',t:'kek',p:'/kek/',pos:'interj.',s:1,cat:'Gamer',
- def:'Laughter. A "lol" carrying mysterious extra baggage.',
- chat:'lol, but from a forum where people say "kek."',
- grand:'It means "ha ha." Do not ask about the frog.',
- ex:'"I deleted my homework by accident." — "kek."',
- who:'No single coiner',when:'2000s',where:'World of Warcraft chat, Korean gaming',conf:'paper',
- story:'In World of Warcraft, the opposing faction\'s "lol" appeared scrambled as "kek," and Korean players were already laughing with "ㅋㅋㅋ" (ke-ke-ke). Forum users later invented a whole joke frog deity named Kek, which is a lot to load onto a laugh.',
- note:'Possibly the only laugh with its own mythology.',o:'US',h:['KR','GB']},
-{id:'weeb',t:'weeb',p:'/weeb/',pos:'n.',s:3,cat:'Fandom',
- def:'A non-Japanese person so obsessed with Japanese pop culture it has become their personality.',
- chat:'Says "nani" unironically. Owns a decorative sword.',
- grand:'A very big anime fan — the kind who apologizes in Japanese.',
- ex:'"Arigato for the pizza." — "Weeb."',
- who:'Cartoonist Nicholas Gurewitch, by accident',when:'Around 2005',where:'An image board\'s word filter + a web comic',conf:'paper',
- story:'An image board automatically swapped an older insult for "weeaboo," a nonsense word from a Perry Bible Fellowship comic. Users shortened it to "weeb," making the cartoonist the accidental father of an insult.',
- note:'Japan, which asked for none of this, remains extremely polite about it.',o:'US',h:['JP','PH','BR','FR']},
-{id:'waifu',t:'waifu',p:'/WY-foo/',pos:'n.',s:1,cat:'Fandom',
- def:'A fictional, usually anime, character someone declares to be their "wife."',
- chat:'My waifu is a drawing and she\'s perfect.',
- grand:'"Wife," said in a Japanese accent, about a cartoon.',
- ex:'"She isn\'t real." — "She is to me."',
- who:'The anime Azumanga Daioh',when:'2002',where:'Anime → fan forums',conf:'paper',
- story:'A teacher in the 2002 anime Azumanga Daioh shows off a photo of "mai waifu," and fans adopted it for their fictional sweethearts. The male version is "husbando."',
- note:'Marriage rates are falling. Waifu rates are booming.',o:'JP',h:['US','PH','BR','CN']},
-{id:'delulu',t:'delulu',p:'/deh-LOO-loo/',pos:'adj.',s:2,cat:'Fandom',
- def:'Delusional, especially about a celebrity crush or a relationship that exists only in your head.',
- chat:'Delulu is the solulu.',
- grand:'Living in a dream world, now with a rhyme.',
- ex:'"He liked my comment, so we\'re basically dating."',
- who:'No known coiner',when:'2010s',where:'K-pop fandoms → TikTok',conf:'murky',
- story:'K-pop fans used it for people convinced they would marry an idol. TikTok later repackaged it as a manifesting philosophy, which is either inspiring or a cry for help.',
- note:'The world\'s first delusion with a branding strategy.',o:'KR',h:['US','PH','ID','TH']},
-{id:'rizz',t:'rizz',p:'/riz/',pos:'n. & v.',s:1,cat:'Clout',
- def:'Charisma — specifically, the ability to flirt successfully.',
- chat:'W rizz = smooth. No rizz = tragic.',
- grand:'Short for charisma. Please do not use it at dinner.',
- ex:'"She gave you her number?" — "Unspoken rizz."',
- who:'Popularized by streamer Kai Cenat',when:'Around 2021',where:'Twitch, YouTube, TikTok',conf:'credited',
- story:'Cenat spread it on stream, and Oxford named it Word of the Year for 2023 — meaning a dictionary now formally recognizes flirting skill.',
- note:'Lexicographers in tweed voted on this. Let that sink in.',o:'US',h:['GB','PH','NG','CA']},
-{id:'gyatt',t:'gyatt',p:'/gyat/',pos:'interj.',s:4,cat:'Brainrot',
- def:'An exclamation, stretched from "goddamn," reacting to someone\'s body — usually their backside.',
- chat:'A one-word wolf whistle.',
- grand:'It\'s a catcall. You\'re allowed to frown.',
- ex:'Shouting it at a statue in a museum. Please don\'t.',
- who:'Popularized by streamer YourRAGE',when:'Around 2022',where:'Twitch → TikTok → school hallways',conf:'credited',
- story:'Drawn out from "goddamn" in Black American speech and spread on stream. By 2023 grade-schoolers were yelling it in hallways without knowing what it meant, to the horror of teachers.',
- note:'Started as a catcall. Ended up in a math teacher\'s incident report.',o:'US',h:['GB','PH','CA']},
-{id:'mid',t:'mid',p:'/mid/',pos:'adj.',s:2,cat:'Dunk',
- def:'Mediocre: overhyped and merely average.',
- chat:'Not bad. Not good. Mid. Which is worse.',
- grand:'"Middling." Somehow more crushing than being called bad.',
- ex:'"How was the movie?" — "Mid."',
- who:'No known coiner',when:'Mainstream around 2021',where:'Black American speech → TikTok, Twitter',conf:'murky',
- story:'Long used in Black American slang, including for middle-grade weed, it went mainstream as the internet\'s harshest review: not even bad enough to be interesting.',
- note:'The cruelest word in criticism has three letters.',o:'US',h:['GB','CA','PH']},
-{id:'sus',t:'sus',p:'/sus/',pos:'adj.',s:1,cat:'Brainrot',
- def:'Suspicious or questionable.',
- chat:'Red was acting sus. Vote him out.',
- grand:'Short for "suspect." The police have said it for about a century.',
- ex:'"Where were you during the cake incident?" — "That\'s sus."',
- who:'No single coiner',when:'20th century; viral 2020',where:'British street slang → Among Us',conf:'paper',
- story:'Britain\'s "sus law" let police stop people on suspicion until 1981, and "sus" lived on in street slang. The 2020 hit game Among Us turned it into the world\'s most quoted accusation.',
- note:'From stop-and-search law to a children\'s video game. Words have range.',o:'GB',h:['US','PH','BR','IN']},
-{id:'skibidi',t:'skibidi',p:'/SKIB-ih-dee/',pos:'adj.',s:1,cat:'Brainrot',
- def:'A nonsense word meaning good, bad, weird or nothing at all — whatever the speaker, usually nine, needs.',
- chat:'Vibes. Do not ask further questions.',
- grand:'It doesn\'t mean anything. That is the point. That is always the point.',
- ex:'"How was school?" — "Skibidi." No further information was provided.',
- who:'Alexey Gerasimov (DaFuq!?Boom!)',when:'2023',where:'"Skibidi Toilet" YouTube shorts',conf:'paper',
- story:'A web series of singing heads in toilets fighting men with cameras for heads became one of the most-watched things on Earth. Its theme handed children an all-purpose word their parents will never decode.',
- note:'Georgia makes some of the oldest wine on Earth. Its biggest export this decade is a head in a toilet.',o:'GE',h:['US','GB','IN','BR']},
-{id:'brainrot',t:'brainrot',p:'/BRAYN-rot/',pos:'n.',s:1,cat:'Brainrot',
- def:'The mental decay caused by endless low-quality content — and the content itself.',
- chat:'You know what skibidi means and you\'re over thirty. That\'s brainrot.',
- grand:'What happens when you eat junk food with your eyes.',
- ex:'"I watched 300 clips of people cutting soap." — "Brainrot."',
- who:'First recorded: Henry David Thoreau',when:'1854; Word of the Year 2024',where:'The book Walden → TikTok',conf:'paper',
- story:'In Walden, Thoreau wondered why nobody was trying to cure the "brain-rot" while England fussed over the potato blight. Oxford made it Word of the Year 2024, and a cabin in the woods remains the only proven treatment.',
- note:'The man who invented logging off also named the disease of never doing it.',o:'US',h:['GB','PH','IN','ID']},
-{id:'ohio',t:'Ohio',p:'/oh-HY-oh/',pos:'n. & adj.',s:2,cat:'Brainrot',
- def:'A stand-in for anywhere cursed, bizarre or inexplicably unhinged.',
- chat:'Only in Ohio.',
- grand:'A real and perfectly pleasant US state that the internet decided is haunted.',
- ex:'"A man was walking a fish on a leash." — "Ohio moment."',
- who:'No known coiner',when:'2022',where:'TikTok ("Only in Ohio")',conf:'murky',
- story:'Years of jokes about Ohio being unremarkable flipped into the opposite: a surreal dimension where anything can happen. Residents report being tired of it.',
- note:'The first US state roasted purely for being a state.',o:'US',h:['GB','PH']},
-{id:'florida-man',t:'Florida Man',p:'',pos:'n.',s:2,cat:'Insult',
- def:'The legendary star of every absurd local crime headline.',
- chat:'Florida Man stole a cash register and tried to pay for gas with it.',
- grand:'Florida\'s public records are very public, so its strangest news reaches everyone.',
- ex:'Search your birthday plus "Florida Man." You will not be disappointed.',
- who:'The Twitter account @_FloridaMan',when:'2013',where:'Twitter',conf:'paper',
- story:'A 2013 account collected real headlines that began "Florida Man…". It worked because Florida\'s open-records laws make arrest reports unusually easy for reporters to publish. The state is not weirder. It is just less private. Probably.',
- note:'Government transparency, finally rewarded.',o:'US',h:['GB','CA','AU']},
-{id:'kekw',t:'KEKW',p:'/kek-dub/',pos:'n.',s:1,cat:'Gamer',
- def:'A Twitch emote for hysterical laughter — usually laughing at someone, not with them.',
- chat:'The clip where you fall off the map.',
- grand:'A picture of a laughing man, used to laugh at people losing on camera.',
- ex:'Streamer misses an easy jump. Chat: "KEKW KEKW KEKW."',
- who:'Spanish comedian Juan Joya Borja ("El Risitas")',when:'Emote around 2019',where:'Spanish TV clip → Twitch emotes',conf:'paper',
- story:'A clip of Joya Borja wheezing with laughter on a Spanish talk show became a decade-long meme. As the KEKW emote, his face appears whenever someone, somewhere, fails live.',
- note:'Spain\'s most-watched comedian abroad, beloved by millions who understood none of the joke.',o:'ES',h:['US','DE','FR','BR']},
-{id:'pogchamp',t:'PogChamp',p:'/POG-champ/',pos:'interj.',s:1,cat:'Gamer',
- def:'An expression of hype and excitement, often shortened to "Pog."',
- chat:'Pog = let\'s GO.',
- grand:'The face you make when something wonderful happens, as a picture.',
- ex:'"We beat the final boss!" — "POG."',
- who:'Twitch, using fighting-game player Ryan "Gootecks" Gutierrez\'s face',when:'2010',where:'Twitch emote',conf:'paper',
- story:'The surprised face came from a video outtake. Twitch pulled the emote in January 2021 over Gutierrez\'s posts about the Capitol riot and rotated in new faces. The word outlived the face.',
- note:'The only word ever deplatformed while everyone kept saying it.',o:'US',h:['GB','DE','BR','KR']},
-{id:'kappa',t:'Kappa',p:'/KAP-uh/',pos:'n.',s:1,cat:'Gamer',
- def:'A Twitch emote meaning sarcasm: "just kidding," or definitely not.',
- chat:'/s, but it has a face.',
- grand:'The online wink.',
- ex:'"I\'m definitely going to bed early tonight Kappa"',
- who:'Twitch, using employee Josh DeSeno\'s face',when:'Around 2011',where:'Justin.tv → Twitch',conf:'paper',
- story:'The greyscale face belongs to a former Justin.tv employee, and for years it was the most-used emote on Twitch — making him the internet\'s most famous sarcastic face.',
- note:'One man\'s photo became the punctuation mark for irony.',o:'US',h:['DE','KR','BR']},
-{id:'ligma',t:'ligma',p:'/LIG-muh/',pos:'n.',s:3,cat:'Brainrot',
- def:'A fake disease that exists only as the setup to a crude joke ("What\'s ligma?").',
- chat:'If someone asks what it is, you\'ve already won.',
- grand:'A prank question. Do not answer it.',
- ex:'"Have you heard about ligma?" — do not say "what\'s ligma?"',
- who:'No known coiner',when:'2018',where:'Reddit and Twitter hoax',conf:'paper',
- story:'In 2018 a hoax claimed a famous streamer was in hospital with "ligma." Thousands of fans asked what it was, which is exactly how the joke works.',
- note:'History\'s most successful outbreak, with zero patients.',o:'US',h:['GB','CA']},
-{id:'stan',t:'stan',p:'/stan/',pos:'n. & v.',s:1,cat:'Fandom',
- def:'An obsessive fan; as a verb, to support someone intensely.',
- chat:'"We stan" = we will defend them to the death in the replies.',
- grand:'A superfan. The word comes from a very dark rap song, which nobody brings up.',
- ex:'"She dropped a two-minute song at midnight?" — "Stan forever."',
- who:'Eminem\'s song "Stan"',when:'2000',where:'Music → fan Twitter',conf:'paper',
- story:'The song is about a fan whose obsession ends in tragedy. Fandoms adopted the name as a badge of honor anyway, and Oxford added "stan" to its dictionaries in 2019.',
- note:'A cautionary tale that fandom turned into a compliment — the most fandom thing possible.',o:'US',h:['KR','PH','BR','GB']},
-{id:'chav',t:'chav',p:'/chav/',pos:'n.',s:4,cat:'Insult',
- def:'A British put-down for young working-class people, stereotyped as loud, tracksuited and antisocial.',
- chat:'Tracksuit, cap, loud on the bus — according to people being cruel.',
- grand:'A way for the British to be snobbish about class without saying "class."',
- ex:'Tabloids put it in headlines for a decade. That is the example.',
- who:'No known coiner',when:'Old word; peak 2000s',where:'British slang, likely from Romani',conf:'murky',
- story:'Probably from the Romani word for "child." The popular acronym "Council Housed And Violent" was invented after the fact. Critics call it plain class contempt, and they have a point.',
- note:'Britain\'s most efficient way to look down on someone while still queuing politely.',o:'GB',h:['IE']},
-{id:'bogan',t:'bogan',p:'/BOH-gun/',pos:'n.',s:3,cat:'Insult',
- def:'Australian and New Zealand slang for an unsophisticated, uncouth person.',
- chat:'Mullet, thongs (the shoes), loud ute.',
- grand:'A "hillbilly," with more sunscreen required.',
- ex:'"He wore a singlet to the wedding." — "Proper bogan."',
- who:'No known coiner',when:'1980s',where:'Australian slang',conf:'murky',
- story:'Its roots are unclear, but by the 1980s it was a fixture of Australian speech, and of TV comedy soon after. It now spans everything from insult to badge of honor.',
- note:'Like most Australian insults, it is sometimes a compliment.',o:'AU',h:['NZ']},
-{id:'tankie',t:'tankie',p:'/TANG-kee/',pos:'n.',s:3,cat:'Insult',
- def:'A leftist who defends authoritarian communist states no matter what they did.',
- chat:'Hammer and sickle in the bio, strong opinions about 1956.',
- grand:'Named after the tanks. Yes, those tanks.',
- ex:'"Actually, if you read this 600-page PDF—" — "Tankie."',
- who:'British left-wing activists',when:'1956 onward',where:'British politics → Reddit, Twitter',conf:'paper',
- story:'First aimed at British communists who backed the Soviet tanks that crushed the 1956 Hungarian uprising. The internet revived it for anyone a little too warm about dictatorships.',
- note:'A rare insult that needs a history degree to land properly.',o:'GB',h:['US','HU']},
-{id:'unalive',t:'unalive',p:'/un-uh-LYVE/',pos:'v.',s:1,cat:'Algospeak',
- def:'Code for "kill" or "die," used to slip past automated moderation.',
- chat:'Saying "unalive" so the video doesn\'t get pulled.',
- grand:'A euphemism invented for robots, not for people.',
- ex:'A history video saying the emperor was "unalived" by his senators.',
- who:'No known coiner',when:'Early 2010s; common 2020s',where:'Cartoons → TikTok, YouTube',conf:'murky',
- story:'Creators worried that blunt words about death would get videos buried, so they swapped them. It has since spread to classrooms, which has unsettled some teachers.',
- note:'We built machines to read our words, then changed the words for the machines.',o:'US',h:['GB','CA','PH']},
-{id:'seggs',t:'seggs',p:'/segz/',pos:'n.',s:2,cat:'Algospeak',
- def:'Algospeak spelling of "sex," used to sneak past moderation filters.',
- chat:'Misspelled on purpose so the app doesn\'t notice.',
- grand:'It\'s the same word, wearing a fake mustache.',
- ex:'"This video is about seggs education."',
- who:'No known coiner',when:'Around 2020',where:'TikTok, Twitter',conf:'murky',
- story:'One of many deliberate misspellings that grew up around automated filters, alongside cousins like "corn" for something else entirely.',
- note:'A disguise so thin it is legally just the word.',o:'US',h:['PH','ID']},
-{id:'main-character',t:'main character syndrome',p:'',pos:'n.',s:2,cat:'Insult',
- def:'Acting as if you\'re the star of a film and everyone else is an extra.',
- chat:'Filming yourself crying in a café. With music.',
- grand:'Self-centered, but cinematic.',
- ex:'A slow-motion walk to the mailbox, with a sad soundtrack.',
- who:'No known coiner',when:'Around 2020',where:'TikTok, Twitter',conf:'murky',
- story:'Twitter\'s daily ritual of crowning one poster "main character" — the target of everyone\'s anger — collided with TikTok\'s habit of narrating life like a film.',
- note:'Everyone is the main character, which is why the plot is so bad.',o:'US',h:['GB','KR']},
-{id:'hikikomori',t:'hikikomori',p:'/hee-kee-koh-MOH-ree/',pos:'n.',s:2,cat:'Insult',
- def:'A person who withdraws from society for months or years; online, a careless jab at the chronically online.',
- chat:'Hasn\'t seen daylight since the last console launch.',
- grand:'A Japanese word for a real and serious kind of social withdrawal. The internet uses it far too lightly.',
- ex:'"I\'ve ordered delivery forty days straight." — "Hikikomori arc."',
- who:'Popularized by psychiatrist Tamaki Saitō',when:'1998',where:'Japanese psychiatry → forums',conf:'paper',
- story:'Saitō\'s 1998 book brought national attention to young people shutting themselves away. Forums later turned the clinical term into a joke label, which rather misses the point.',
- note:'An actual public-health issue the internet mistook for a personality quiz.',o:'JP',h:['KR','US']},
-{id:'cringe',t:'cringe',p:'/krinj/',pos:'adj.',s:2,cat:'Dunk',
- def:'Embarrassing to watch — so awkward it makes your body physically recoil.',
- chat:'Secondhand embarrassment, as a verdict.',
- grand:'"Mortifying," except it\'s about someone else.',
- ex:'"He proposed on a jumbotron and she said no." — "Cringe."',
- who:'No single coiner',when:'Old verb; adjective 2010s',where:'Reddit cringe communities → everywhere',conf:'paper',
- story:'An old English verb turned into a one-word review, popularized by forums that collected embarrassing videos. Using "cringe" itself became cringe around 2020.',
- note:'The word ate itself, which is very cringe.',o:'US',h:['GB','DE','PH']},
-{id:'keyboard-warrior',t:'keyboard warrior',p:'',pos:'n.',s:2,cat:'Insult',
- def:'Someone who is fearsome online and noticeably quieter in person.',
- chat:'Types like a gladiator, orders food like a mouse.',
- grand:'Brave behind a screen, like a person shouting at the television.',
- ex:'Writes "fight me" in a comment, then turns off notifications.',
- who:'No known coiner',when:'Late 1990s–2000s',where:'Forums and comment sections',conf:'murky',
- story:'It grew up with comment sections themselves, as anonymity made everyone ten feet tall and none of them reachable.',
- note:'History\'s safest war.',o:'US',h:['GB','PH','IN']}
-];
 
-const CATS=['All',...[...new Set(D.map(d=>d.cat))].sort()];
+Promise.all(['entries.json','countries.json'].map(u=>fetch(u).then(r=>{if(!r.ok)throw new Error(u);return r.json()})))
+  .then(([D,C])=>start(D,C))
+  .catch(()=>{document.getElementById('list').innerHTML='<p class="empty">The dictionary didn\'t load. Refresh to try again.</p>'});
+
+function start(D,C){
+const NUM={};for(const k in C)NUM[C[k][0]]=k;
+const isNew=d=>d.via==='harvest'&&d.added&&(Date.now()-new Date(d.added+'T12:00:00'))<30*864e5;
+const CATS=['All',...(D.some(isNew)?['New']:[]),...[...new Set(D.map(d=>d.cat))].sort()];
 const byId=Object.fromEntries(D.map(d=>[d.id,d]));
 const st={sel:null,q:'',min:0,cat:'All',country:null,mode:'word',tab:'def'};
 const $=s=>document.getElementById(s);
@@ -636,6 +260,7 @@ const drops=(n,cls='')=>'<span class="spice'+cls+'" aria-label="Spice '+n+' of 5
 const cname=k=>C[k]?C[k][1]:k;
 
 $('n-entries').textContent=D.length;
+$('n-ohio').textContent=D.filter(d=>/ohio/i.test(d.t+d.def+d.chat+d.grand+d.ex+d.story+d.note)).length;
 
 /* ---- drips ---- */
 function drawDrips(){
@@ -664,7 +289,7 @@ $('rand').addEventListener('click',()=>{const pool=filtered();const list=pool.le
 function filtered(){
   return D.filter(d=>{
     if(d.s<st.min)return false;
-    if(st.cat!=='All'&&d.cat!==st.cat)return false;
+    if(st.cat==='New'){if(!isNew(d))return false}else if(st.cat!=='All'&&d.cat!==st.cat)return false;
     if(st.country&&d.o!==st.country&&!d.h.includes(st.country))return false;
     if(st.q){const hay=(d.t+' '+d.def+' '+d.who+' '+d.where+' '+d.cat).toLowerCase();if(!hay.includes(st.q))return false}
     return true;
@@ -683,7 +308,7 @@ function renderList(){
   if(!items.length)html+='<p class="empty">Nothing that rude matches. Try a milder search, or fewer filters.</p>';
   for(const L of Object.keys(groups)){
     html+='<h2 class="letter" id="L-'+L+'">'+L+'<small>'+groups[L].length+(groups[L].length>1?' entries':' entry')+'</small></h2>';
-    html+=groups[L].map(d=>'<button class="entry" data-id="'+d.id+'" aria-current="'+(d.id===st.sel)+'"><span class="top"><span class="hw">'+esc(d.t)+'</span>'+(d.p?'<span class="pron">'+esc(d.p)+'</span>':'')+'<span class="pos">'+esc(d.pos)+'</span>'+drops(d.s)+'</span><p>'+esc(d.def)+'</p></button>').join('');
+    html+=groups[L].map(d=>'<button class="entry" data-id="'+d.id+'" aria-current="'+(d.id===st.sel)+'"><span class="top"><span class="hw">'+esc(d.t)+'</span>'+(isNew(d)?'<span class="new">New</span>':'')+(d.p?'<span class="pron">'+esc(d.p)+'</span>':'')+'<span class="pos">'+esc(d.pos)+'</span>'+drops(d.s)+'</span><p>'+esc(d.def)+'</p></button>').join('');
   }
   $('list').innerHTML=html;
   const have=new Set(Object.keys(groups));
@@ -722,6 +347,9 @@ function renderSpec(){
   $('s-conf').innerHTML='<i class="'+d.conf+'">'+c[0]+'</i><small>'+c[1]+'</small>';
   $('s-story').textContent=d.story;
   $('s-note').innerHTML='<b>Field note</b>'+esc(d.note);
+  const srcs=(d.sources||[]).filter(u=>/^https?:\/\//.test(u));
+  $('s-src').innerHTML=srcs.length?'<span>Sources'+(d.via==='harvest'?' · found by the slang agent on '+esc(d.added):'')+'</span>'+srcs.map(u=>{let host=u;try{host=new URL(u).hostname.replace(/^www\./,'')}catch(e){}return '<a href="'+esc(u)+'" rel="noopener noreferrer" target="_blank">'+esc(host)+'</a>'}).join(''):'';
+  $('s-src').hidden=!srcs.length;
   $('atlas-h').textContent=st.mode==='word'?'Where “'+d.t+'” lives':'Where the internet\'s rudeness is born';
   $('s-where').innerHTML='<span>Born</span><button class="b" data-c="'+d.o+'">'+esc(cname(d.o))+'</button><span>Hits hardest</span>'+d.h.map(k=>'<button data-c="'+k+'">'+esc(cname(k))+'</button>').join('');
 }
@@ -785,6 +413,7 @@ const sorted=[...D].sort((a,b)=>a.t.localeCompare(b.t));
 select(byId[fromHash]?fromHash:sorted[doy%sorted.length].id,true);
 window.scrollTo(0,0);
 addEventListener('hashchange',()=>{const h=decodeURIComponent(location.hash.slice(1));if(byId[h]&&h!==st.sel)select(h,true)});
+}
 }
 </script>
 </body>
